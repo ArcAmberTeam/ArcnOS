@@ -30,7 +30,7 @@ Each package requires a valid Release-asset `sha256:` digest or a unique corresp
 
 ## Fixed system-service installation boundaries
 
-Qt calls only `betterlinuxcnc-updater fetch --current-version <version>`, `status`, and argument-free `install`, observing JSON lines. It cannot attach package paths, URLs, target versions, sockets, or arbitrary commands to install requests.
+The Electron maintenance adapter calls only `betterlinuxcnc-updater fetch --current-version <version>`, `status`, and argument-free `install`, observing JSON lines. It cannot attach package paths, URLs, target versions, sockets, or arbitrary commands to install requests.
 
 1. The ordinary user checks/downloads into private cache; the UI shows progress/verification. After download, the user may request Install and Restart.
 2. `install` permits only configured `linuxcnc` to request fixed `betterlinuxcnc-system-update.service`. Polkit permits starting that unit only, without general systemd, pkexec, or sudo access; do not use a generic administrator prompt to bypass limits.
@@ -48,7 +48,7 @@ Dependencies include systemd user sessions, Polkit, apt/dpkg, and verifiable Deb
 | Path | Ownership and purpose |
 | --- | --- |
 | `/usr/bin/betterlinuxcnc*`, `/usr/sbin/betterlinuxcnc-appliance` | Root-owned installed commands |
-| `/usr/lib/betterlinuxcnc`, `/usr/share/betterlinuxcnc` | Root-owned application modules/QML |
+| `/usr/lib/betterlinuxcnc`, `/usr/share/betterlinuxcnc` | Root-owned application modules and desktop assets |
 | `/usr/lib/linuxcnc/modules/zhulong_homing.so` | Sole additional native HOMEMOD; explicit enablement only for LinuxCNC 2.9.10 |
 | `/usr/share/betterlinuxcnc/homing/provenance.json` | Module hash, build source SHA, core version/header hashes, vendor provenance, software scenarios |
 | `/etc/betterlinuxcnc/launcher.json`, `machine/` | Onsite configuration from explicit migration; absent from application package |

@@ -2,11 +2,11 @@
 
 ## Purpose and ownership
 
-Own the thin executable wrapper and Python startup entry for the Qt desktop.
+Own the thin executable wrapper and Python startup entry for the Electron desktop.
 
 ## Interfaces and feature placement
 
-Delegate application composition to bettercnc.desktop.main. Do not place machine policy, socket implementation, or process supervision in executable wrappers.
+Execute the completed Electron bundle for graphical operation; delegate read-only connection checks to bettercnc.session.main. Do not place machine policy, socket implementation, or process supervision in executable wrappers.
 
 Read the [parent guide](../AGENTS.md) before changing this directory.
 

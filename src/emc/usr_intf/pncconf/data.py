@@ -108,7 +108,7 @@ class Data:
         # basic machine data
         self.help = "help-welcome.txt"
         self.machinename = _("my_LinuxCNC_machine")
-        self.frontend = _PD._AXIS
+        self.frontend = _PD._GMOCCAPY
         self.axes = 0 # XYZ
         self.include_spindle = True
         self.available_axes = []
@@ -278,7 +278,6 @@ class Data:
         self.max_feed_override = 2.0 # percentage
         self.min_spindle_override = .5
         self.max_spindle_override = 1.0
-        # These are for AXIS gui only
         # linear jog defaults are set with: set_axis_unit_defaults()
         self.default_angular_velocity = 12
         self.min_angular_velocity = 3
@@ -287,9 +286,6 @@ class Data:
         self.increments_imperial= ".1in .05in .01in .005in .001in .0005in .0001in"
         self.editor = "gedit"
         self.geometry = "xyz"
-        self.axisforcemax = False
-        self.axissize = [False,0,0]
-        self.axisposition = [False,0,0]
 
         # Gmoccapy
         self.gmcpytheme = "Follow System Theme"
@@ -304,22 +300,6 @@ class Data:
         self.touchydtgcolor = "default"
         self.touchyerrcolor = "default"
 
-        # QtPlasmaC
-        self.qtplasmacmode = 0
-        self.qtplasmacscreen = 0
-        self.qtplasmacestop = 0
-        self.qtplasmacdro = 0
-        self.qtplasmacerror = 0
-        self.qtplasmacstart = 0
-        self.qtplasmacpause = 0
-        self.qtplasmacstop = 0
-        self.qtplasmacpmx = ""
-        self.increments_metric_qtplasmac = "10mm 1mm .1mm .01mm .001mm"
-        self.increments_imperial_qtplasmac= "1in .1in .01in .001in .0001in"
-        self.qtplasmac_bnames = ["OHMIC\\TEST","PROBE\\TEST","SINGLE\\CUT","NORMAL\\CUT","TORCH\\PULSE","FRAMING", "USER\\MANUAL",
-                                 "","","","","","","","","","","","",""]
-        self.qtplasmac_bcodes = ["ohmic-test","probe-test 10","single-cut","cut-type","torch-pulse 0.5","framing", "user-manual",
-                                 "","","","","","","","","","","","",""]
         self._arcvpin = None
         self.voltsmodel = "10"
         self.voltsfjumper = "32"
@@ -782,6 +762,14 @@ class Data:
         converters = {'string': str, 'float': float, 'int': int, 'bool': str2bool, 'eval': eval}
 
         d = xml.dom.minidom.parse(open(filename, "r"))
+        supported = {str(value) for value in _PD.FRONTENDS}
+        for prop in d.getElementsByTagName("property"):
+            if prop.getAttribute("name") == "frontend" and prop.getAttribute("value") not in supported:
+                message = _("This configuration uses a retired interface and cannot be edited here.")
+                if app:
+                    app.warning_dialog(message, True)
+                    return False
+                raise ValueError(message)
         for n in d.getElementsByTagName("property"):
             name = n.getAttribute("name")
             conv = converters[n.getAttribute('type')]
@@ -1024,31 +1012,6 @@ If you have a REALLY large config that you wish to convert to this newer version
             _APP.set_touchy_preference('gtk_theme',self.touchytheme, str)
             _APP.set_touchy_preference('window_force_max', self.touchyforcemax, bool)
 
-        # write AXIS rc file for geometry
-        if self.frontend == _PD._AXIS and (self.axisposition[0] or self.axissize[0] or self.axisforcemax):
-            filename = os.path.expanduser("~/.axisrc")
-            if _APP.warning_dialog(_PD.MESS_REPLACE_RC_FILE, False):
-                f1 = open(filename, "w")
-                if self.axisposition[0] or self.axissize[0]:
-                    #print("Setting AXIS geometry option)
-                    pos = size = ""
-                    if self.axisposition[0]:
-                        pos = "+%d+%d"% (self.axisposition[1],self.axisposition[2])
-                    if self.axissize[0]:
-                        size = "%dx%d"% (self.axissize[1],self.axissize[2])
-                    geo = "%s%s"%(size,pos)
-                    print("""root_window.tk.call("wm","geometry",".","%s")"""%(geo), file=f1)
-                if self.axisforcemax:
-                    #print("Setting AXIS forcemax option")
-                    print("""# Find the largest size possible and set AXIS to it""", file=f1)
-                    print("""maxgeo=root_window.tk.call("wm","maxsize",".")""", file=f1)
-                    print("""try:""", file=f1)
-                    print("""   fullsize=maxgeo.split(' ')[0] + 'x' + maxgeo.split(' ')[1]""", file=f1)
-                    print("""except:""", file=f1)
-                    print("""   fullsize=str(maxgeo[0]) + 'x' + str(maxgeo[1])""", file=f1)
-                    print("""root_window.tk.call("wm","geometry",".",fullsize)""", file=f1)
-                    print("""# Uncomment for fullscreen""", file=f1)
-                    print("""#root_window.attributes('-fullscreen', True)""", file=f1)
 
         # make system link and shortcut to pncconf files
         # see http://freedesktop.org/wiki/Software/xdg-user-dirs

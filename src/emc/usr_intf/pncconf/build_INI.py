@@ -30,31 +30,17 @@ class INI:
 
         print(file=file)
         print("[DISPLAY]", file=file)
-        if self.d.frontend == _PD._AXIS:
-            print("DISPLAY = axis", file=file)
-        elif self.d.frontend == _PD._TKLINUXCNC:
+        if self.d.frontend == _PD._TKLINUXCNC:
             print("DISPLAY = tklinuxcnc", file=file)
         elif self.d.frontend == _PD._GMOCCAPY:
             print("DISPLAY = gmoccapy", file=file)
         elif self.d.frontend == _PD._TOUCHY:
             print("DISPLAY = touchy", file=file)
-        elif self.d.frontend == _PD._QTDRAGON:
-            print("DISPLAY = qtvcp qtdragon", file=file)
-            print("PREFERENCE_FILE_PATH = WORKINGFOLDER/qtdragon.pref", file=file)
-        # qtplasmac has multiple screens
-        elif self.d.frontend == _PD._QTPLASMAC:
-            if self.d.qtplasmacscreen == 2:
-                screen = "qtplasmac_9x16"
-            elif self.d.qtplasmacscreen == 1:
-                screen = "qtplasmac_4x3"
-            else:
-                screen = "qtplasmac"
-            print("DISPLAY = qtvcp {}".format(screen), file=file)
         if self.d.gladevcp:
             theme = self.d.gladevcptheme
             if theme == "Follow System Theme":theme = ""
             else: theme = " -t "+theme
-            if self.d.frontend in(_PD._AXIS, _PD._TOUCHY):
+            if self.d.frontend == _PD._TOUCHY:
                 if self.d.centerembededgvcp:
                     print("EMBED_TAB_NAME = GladeVCP", file=file)
                     print("EMBED_TAB_COMMAND = halcmd loadusr -Wn gladevcp gladevcp -c gladevcp%s -H gvcp_call_list.hal -x {XID} gvcp-panel.ui"%(theme), file=file)
@@ -80,16 +66,8 @@ class INI:
         print("POSITION_FEEDBACK = %s"% temp, file=file)
         print("MAX_FEED_OVERRIDE = %f"% self.d.max_feed_override, file=file)
 
-        if self.d.frontend == _PD._QTDRAGON:
-            print("MAX_SPINDLE_0_OVERRIDE = %f"% self.d.max_spindle_override, file=file)
-            print("MIN_SPINDLE_0_OVERRIDE = %f"% self.d.min_spindle_override, file=file)
-            print("DEFAULT_SPINDLE_0_SPEED = 500", file=file)
-            print("MIN_SPINDLE_0_SPEED = 100", file=file)
-            print("MAX_SPINDLE_0_SPEED = 2500", file=file)
-        # qtplasmac doesn't use spindle override
-        elif self.d.frontend != _PD._QTPLASMAC:
-            print("MAX_SPINDLE_OVERRIDE = %f"% self.d.max_spindle_override, file=file)
-            print("MIN_SPINDLE_OVERRIDE = %f"% self.d.min_spindle_override, file=file)
+        print("MAX_SPINDLE_OVERRIDE = %f"% self.d.max_spindle_override, file=file)
+        print("MIN_SPINDLE_OVERRIDE = %f"% self.d.min_spindle_override, file=file)
 
         print("INTRO_GRAPHIC = linuxcnc.gif", file=file)
         print("INTRO_TIME = 5", file=file)
@@ -97,17 +75,10 @@ class INI:
                                     os.path.expanduser("~/linuxcnc/nc_files"), file=file)
         if self.d.pyvcp:
             print("PYVCP = pyvcp-panel.xml", file=file)
-        # these are for AXIS GUI and QtPlasmaC
         if self.d.units == _PD._METRIC:
-            if self.d.frontend == _PD._QTPLASMAC:
-                print("INCREMENTS = %s"% self.d.increments_metric_qtplasmac, file=file)
-            else:
-                print("INCREMENTS = %s"% self.d.increments_metric, file=file)
+            print("INCREMENTS = %s"% self.d.increments_metric, file=file)
         else:
-            if self.d.frontend == _PD._QTPLASMAC:
-                print("INCREMENTS = %s"% self.d.increments_imperial_qtplasmac, file=file)
-            else:
-                print("INCREMENTS = %s"% self.d.increments_imperial, file=file)
+            print("INCREMENTS = %s"% self.d.increments_imperial, file=file)
         if self.d.axes == 2:
             print("LATHE = 1", file=file)
         print("POSITION_FEEDBACK = %s"% temp, file=file)
@@ -117,34 +88,20 @@ class INI:
         print("DEFAULT_ANGULAR_VELOCITY = %f"% self.d.default_angular_velocity, file=file)
         print("MAX_ANGULAR_VELOCITY = %f"% self.d.max_angular_velocity, file=file)
         print("MIN_ANGULAR_VELOCITY = %f"% self.d.min_angular_velocity, file=file)
-        # qtplasmac has internal editor
-        if self.d.frontend != _PD._QTPLASMAC:
-            print("EDITOR = %s"% self.d.editor, file=file)
+        print("EDITOR = %s"% self.d.editor, file=file)
         print("GEOMETRY = %s"% self.d.geometry, file=file)
         print("CYCLE_TIME = 100", file=file)
 
         # set up MDI macro buttons
-        if self.d.frontend == _PD._QTDRAGON:
-            print(file=file)
-            print("[MDI_COMMAND_LIST]", file=file)
-            print("MDI_COMMAND = G0 Z0;X0 Y0", file=file)
-            print("MDI_COMMAND = G53 G0 Z0;G53 G0 X0 Y0", file=file)
 
         print(file=file)
         print("[FILTER]", file=file)
-        # qtplasmac has a different filter section
-        if self.d.frontend == _PD._QTPLASMAC:
-            print("PROGRAM_EXTENSION = .ngc,.nc,.tap GCode File (*.ngc, *.nc, *.tap)", file=file)
-            print("ngc = qtplasmac_gcode", file=file)
-            print("nc  = qtplasmac_gcode", file=file)
-            print("tap = qtplasmac_gcode", file=file)
-        else:
-            print("PROGRAM_EXTENSION = .png,.gif,.jpg Greyscale Depth Image", file=file)
-            print("PROGRAM_EXTENSION = .py Python Script", file=file)
-            print("png = image-to-gcode", file=file)
-            print("gif = image-to-gcode", file=file)
-            print("jpg = image-to-gcode", file=file)
-            print("py = python", file=file)
+        print("PROGRAM_EXTENSION = .png,.gif,.jpg Greyscale Depth Image", file=file)
+        print("PROGRAM_EXTENSION = .py Python Script", file=file)
+        print("png = image-to-gcode", file=file)
+        print("gif = image-to-gcode", file=file)
+        print("jpg = image-to-gcode", file=file)
+        print("py = python", file=file)
 
         print(file=file)
         print("[TASK]", file=file)
@@ -154,21 +111,13 @@ class INI:
         print(file=file)
         print("[RS274NGC]", file=file)
         print("PARAMETER_FILE = linuxcnc.var", file=file)
-        # qtplasmac has extra rs274ngc variables
-        if self.d.frontend == _PD._QTPLASMAC:
-            code = 21 if self.d.units == _PD._METRIC else 20
-            print("RS274NGC_STARTUP_CODE = G{} G40 G49 G80 G90 G92.1 G94 G97 M52P1".format(code), file=file)
-            print("SUBROUTINE_PATH = ./:../../nc_files", file=file)
-            print("USER_M_PATH = ./:../../nc_files", file=file)
-            print("", file=file)
+        if self.d.units == _PD._METRIC:
+            unit = 21
+            p = .025
         else:
-            if self.d.units == _PD._METRIC:
-                unit = 21
-                p = .025
-            else:
-                unit = 20
-                p =.001
-            print ("RS274NGC_STARTUP_CODE = G{} G40 G90 G94 G97 G64 P{}".format(unit,p), file=file)
+            unit = 20
+            p =.001
+        print ("RS274NGC_STARTUP_CODE = G{} G40 G90 G94 G97 G64 P{}".format(unit,p), file=file)
 
         #base_period = self.d.ideal_period()
 
@@ -203,9 +152,6 @@ class INI:
         print("[HAL]", file=file)
         print("HALUI = halui", file=file)
         print("HALFILE = %s.hal" % self.d.machinename, file=file)
-        # qtplasmac requires the qtplasmac_comp file to connect the plasmac component
-        if self.d.frontend == _PD._QTPLASMAC:
-            print("HALFILE = qtplasmac_comp.hal", file=file)
         print("HALFILE = custom.hal", file=file)
 
         if self.d.pyvcp and self.d.pyvcphaltype == 1 and self.d.pyvcpconnect:
@@ -216,9 +162,7 @@ class INI:
             if self.d.mitsub_vfd:
                 print("POSTGUI_HALFILE = mitsub_vfd.hal", file=file)
         if self.d.toolchangeprompt:
-            if self.d.frontend == _PD._QTDRAGON:
-                print("POSTGUI_HALFILE = qtvcp_postgui.hal", file=file)
-            elif self.d.frontend == _PD._GMOCCAPY:
+            if self.d.frontend == _PD._GMOCCAPY:
                 print("POSTGUI_HALFILE = gmoccapy_postgui.hal", file=file)
         print("POSTGUI_HALFILE = custom_postgui.hal", file=file)
         print("SHUTDOWN = shutdown.hal", file=file)
@@ -280,15 +224,12 @@ class INI:
         # trivial kinematics: no. of joints == no.of axes)
         # with trivkins, axes do not have to be consecutive
         print("JOINTS = %d"%num_joints, file=file)
-        if tandemflag and self.d.frontend != _PD._QTPLASMAC:
+        if tandemflag:
             print("KINEMATICS = trivkins coordinates=%s kinstype=BOTH"%coords.replace(" ",""), file=file)
         else:
             print("KINEMATICS = trivkins coordinates=%s"%coords.replace(" ",""), file=file)
         print(file=file)
         print("[TRAJ]", file=file)
-        # qtplasmac requires 3 spindles
-        if self.d.frontend == _PD._QTPLASMAC:
-            print("SPINDLES = 3", file=file)
         print("COORDINATES = ",coords, file=file)
         if self.d.axes == 1:
             print("MAX_ANGULAR_VELOCITY = %.2f" % self.d.amaxvel, file=file)
@@ -316,14 +257,12 @@ class INI:
         print("EMCIO = io", file=file)
         print("CYCLE_TIME = 0.100", file=file)
         print("TOOL_TABLE = tool.tbl", file=file)
-        # qtplasmac doesn't require these
-        if self.d.frontend != _PD._QTPLASMAC:
-            if self.d.allow_spindle_on_toolchange:
-                print("TOOL_CHANGE_WITH_SPINDLE_ON = 1", file=file)
-            if self.d.raise_z_on_toolchange:
-                print("TOOL_CHANGE_QUILL_UP = 1", file=file)
-            if self.d.random_toolchanger:
-                print("RANDOM_TOOLCHANGER = 1", file=file)
+        if self.d.allow_spindle_on_toolchange:
+            print("TOOL_CHANGE_WITH_SPINDLE_ON = 1", file=file)
+        if self.d.raise_z_on_toolchange:
+            print("TOOL_CHANGE_QUILL_UP = 1", file=file)
+        if self.d.random_toolchanger:
+            print("RANDOM_TOOLCHANGER = 1", file=file)
 
         all_homes = bool(self.a.home_sig("x") and self.a.home_sig("z"))
         if self.d.axes in (0,1): all_homes = bool(all_homes and self.a.home_sig("y"))
@@ -382,8 +321,7 @@ class INI:
             jnum += 1
             print("#******************************************", file=file)
 
-        # usually add SPINDLE except for qtplasmac
-        if self.d.include_spindle and self.d.frontend != _PD._QTPLASMAC:
+        if self.d.include_spindle:
             self.write_one_joint(file, 9, "s", "null", all_homes, False)
         file.close()
         self.d.add_md5sum(filename)
@@ -547,15 +485,8 @@ class INI:
             print(file=file)
             print("#******************************************", file=file)
             print("[AXIS_%s]" % axis_letter, file=file)
-            # qtplasmac requires double vel & acc to use eoffsets correctly
-            if self.d.frontend == _PD._QTPLASMAC:
-                print(_("# MAX_VEL & MAX_ACC need to be twice the corresponding joint value"), file=file)
-                print("MAX_VELOCITY = %s" % (get("maxvel") * 2), file=file)
-                print("MAX_ACCELERATION = %s" % (get("maxacc") * 2), file=file)
-                print("OFFSET_AV_RATIO = 0.5", file=file)
-            else:
-                print("MAX_VELOCITY = %s" % get("maxvel"), file=file)
-                print("MAX_ACCELERATION = %s" % get("maxacc"), file=file)
+            print("MAX_VELOCITY = %s" % get("maxvel"), file=file)
+            print("MAX_ACCELERATION = %s" % get("maxacc"), file=file)
             print("MIN_LIMIT = %s" % minlim, file=file)
             print("MAX_LIMIT = %s" % maxlim, file=file)
 

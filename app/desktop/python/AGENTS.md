@@ -2,11 +2,11 @@
 
 ## Purpose and ownership
 
-Contain the installed bettercnc package and its public presentation and transport boundaries.
+Contain the installed bettercnc package and its headless transport API and application metadata.
 
 ## Interfaces and feature placement
 
-Keep Qt-dependent presentation in bettercnc.desktop and standard-library transport in bettercnc.session; do not import controller packages or native LinuxCNC.
+Keep standard-library transport in bettercnc.session and presentation in the Electron/Vue frontend; do not import controller packages or native LinuxCNC.
 
 Read the [parent guide](../AGENTS.md) before changing this directory.
 
@@ -20,4 +20,4 @@ Extend an existing class/module when the new behavior belongs to it. Add a focus
 
 ## Child directory guides
 
-- [bettercnc/AGENTS.md](bettercnc/AGENTS.md): Own application package metadata, including __version__, and the desktop/session subpackages.
+- [bettercnc/AGENTS.md](bettercnc/AGENTS.md): Own application package metadata, including __version__, and the session subpackage.

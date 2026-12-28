@@ -108,7 +108,7 @@ if ! $as_command; then
     # TODO: if these completion directives give trouble for any versions
     # of bash actively in use, protect them with checks of BASH_VERSINFO
     if [ $BASH_VERSINFO -eq 2 ]; then
-        complete -o dirnames -f -X '!*.ini' emc axis mdi
+        complete -o dirnames -f -X '!*.ini' emc mdi
         complete -o dirnames -f -X '!*.hal' halrun halcmd
         complete -W 'start stop restart status' realtime
         complete -C "halcmd -C" halcmd
@@ -119,7 +119,7 @@ if ! $as_command; then
             *) COMPREPLY=($(compgen -o plusdirs -f -X '!*.ini' -- "$2"))
             esac
         }
-        complete -o plusdirs -F _iningc emc axis
+        complete -o plusdirs -F _iningc emc
         complete -o plusdirs -f -X '!*.ini' mdi
         complete -o plusdirs -f -X '!*.hal' halrun halcmd
         complete -W 'start stop restart status' realtime

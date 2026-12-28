@@ -2,7 +2,7 @@
 
 ## Purpose and ownership
 
-Verify public bettercnc.desktop and bettercnc.session behavior with controlled dependencies and real socket interfaces.
+Verify public bettercnc.session behavior with controlled dependencies and real socket interfaces.
 
 ## Interfaces and feature placement
 

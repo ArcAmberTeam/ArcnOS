@@ -34,7 +34,7 @@ Each axis has `name`, `kind` (linear/rotary), `unit` (mm/deg), `min`, `max`, and
 
 ## State and operations
 
-`connected` means LinuxCNC status is valid; Qt separately maintains `serviceConnected`. Do not conflate them. Position arrays follow `XYZABCUVW`; lengths/angles use native LinuxCNC units. `linearUnits` is native units/mm; `angularUnits` is native units/degree. Joint numbers are independent of axes; do not guess unknown kinematic mappings. Preview XYZ output always uses millimeters.
+`connected` means LinuxCNC status is valid; the desktop separately maintains `serviceConnected`. Do not conflate them. Position arrays follow `XYZABCUVW`; lengths/angles use native LinuxCNC units. `linearUnits` is native units/mm; `angularUnits` is native units/degree. Joint numbers are independent of axes; do not guess unknown kinematic mappings. Preview XYZ output always uses millimeters.
 
 The complete tool table remains in the service for preview; wire snapshots identify changes through `toolTableRevision`. Wire error history retains the latest 20 entries, each at most 1024 UTF-8 bytes, with errorHistoryCount/errorsTruncated, preventing large tables/errors from overflowing frames.
 
@@ -61,9 +61,9 @@ The complete tool table remains in the service for preview; wire snapshots ident
 
 Capabilities advertise availability, but Controller always validates conditions. Program/tool editing text is limited to 60,000 UTF-8 bytes and the overall JSON frame limit. Reject excess rather than truncating; never complete deferred writes or replay after disconnect.
 
-The Qt GUI sends a timestamp to the socket worker every 100 ms. After 350 ms without heartbeat, the client requests jogging stop and ceases renewal. The nominal service lease is 600 ms; native NML commands may hold the GIL while awaiting acknowledgement, so this is not a hard real-time stopping bound. Stop, exit, focus loss, and UI release must cancel current jogging. Automatic reconnect must never restart jogging.
+The renderer sends a heartbeat every 100 ms; the Electron main process timestamps receipt using a monotonic clock. After 350 ms without heartbeat, the client requests jogging stop and ceases renewal. The nominal service lease is 600 ms; native NML commands may hold the GIL while awaiting acknowledgement, so this is not a hard real-time stopping bound. Stop, exit, focus loss, and UI release must cancel current jogging. Automatic reconnect must never restart jogging.
 
-The preview subprocess uses temporary parameter/INI copies, no stdin, and interpretation/collection timeouts. It may create read-only stat to initialize tooldata, never command/error channels. Crashes, interpretation errors, excessive results, and unsupported execution extensions return explicit errors rather than fabricated toolpaths. See [Qt migration notes](qt-qml-migration.md) for operation and unaccepted scope.
+The preview subprocess uses temporary parameter/INI copies, no stdin, and interpretation/collection timeouts. It may create read-only stat to initialize tooldata, never command/error channels. Crashes, interpretation errors, excessive results, and unsupported execution extensions return explicit errors rather than fabricated toolpaths. See [desktop requirements](../app/desktop/AGENTS.md) for operation and unaccepted scope.
 
 ## Service-owned CAM machining jobs
 

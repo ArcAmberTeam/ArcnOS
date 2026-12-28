@@ -40,7 +40,6 @@ o<xxx>   if [#<axis> EQ 0]
            x #<vzero>
            (debug, set indicator ZERO, S to continue)
            m0 (mandatory stop)
-           M110
            x #<vmax>
            x #<vzero>
 o<xxx>   endif
@@ -50,7 +49,6 @@ o<yyy>   if [#<axis> EQ 1]
            y #<vzero>
            (debug, set indicator ZERO, S to continue)
            m0 (mandatory stop)
-           M110
            y #<vmax>
            y #<vzero>
 o<yyy>   endif
@@ -60,7 +58,6 @@ o<zzz>   if [#<axis> EQ 2]
            z #<vzero>
            (debug, set indicator ZERO, S to continue)
            m0 (mandatory stop)
-           M110
            z #<vmax>
            z #<vzero>
 o<zzz>   endif
@@ -70,7 +67,6 @@ o<ccc>   if [#<axis> EQ 5]
            c #<vzero>
            (debug, set indicator ZERO, S to continue)
            m0 (mandatory stop)
-           M110
            c #<vmax>
            c #<vzero>
 o<ccc>   endif
@@ -78,7 +74,6 @@ o<ccc>   endif
          #<count> = [#<count> - 1]
          (debug, READ indicator, S to continue)
          m0 (mandatory stop)
-         M110
 o<whl> endwhile
 
 o<l60> if [#<ok> EQ 0]

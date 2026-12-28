@@ -10,7 +10,7 @@ import linuxcnc
 import hal
 
 # Set up logging
-from qtvcp import logger
+import linuxcnc_logger as logger
 
 LOG = logger.getLogger(__name__)
 LOG.setLevel(logger.DEBUG) # One of DEBUG, INFO, WARNING, ERROR, CRITICAL
@@ -912,7 +912,7 @@ class FilterProgram:
 # For testing purposes
 
 if __name__ == "__main__":
-    from qtvcp.core import Action
+    from gladevcp.core import Action
 
     testcase = Action()
 

@@ -49,9 +49,6 @@ TCLSRCS := \
 	../tcl/scripts/Set_Coordinates.tcl \
 	../tcl/scripts/balloon.tcl \
 	../tcl/scripts/emchelp.tcl \
-	../tcl/ngcgui.tcl \
-	../tcl/ngcgui_ttt.tcl \
-	../tcl/ngcgui_app.tcl \
 	../tcl/tooledit.tcl
 
 TOOLI18NSRCS := \

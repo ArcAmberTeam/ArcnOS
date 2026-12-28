@@ -2,7 +2,7 @@
 
 ## Purpose and ownership
 
-Own the desktop/qml CI entry script and static dependency-boundary checker.
+Own the desktop CI entry script and static dependency-boundary checker.
 
 ## Interfaces and feature placement
 

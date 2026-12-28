@@ -21,6 +21,6 @@ Extend an existing class/module when the new behavior belongs to it. Add a focus
 ## Child directory guides
 
 - [controller/AGENTS.md](controller/AGENTS.md): Machine operation policy, Unix service, and isolated preview.
-- [desktop/AGENTS.md](desktop/AGENTS.md): Qt Quick presentation and Python adapters.
+- [desktop/AGENTS.md](desktop/AGENTS.md): Vue/TypeScript presentation and Electron adapters.
 - [launcher/AGENTS.md](launcher/AGENTS.md): Process and session orchestration.
 - [platform/AGENTS.md](platform/AGENTS.md): Independent Rust platform capabilities.

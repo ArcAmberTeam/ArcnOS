@@ -37,7 +37,6 @@ o<loadtool> call [#<toolno>][#<use_g43>][#<h_for_g43>][#<vb>]
        #<yoff> = 0
      #<rotate> = 0
       #<scale> = 1
-M110 ; clear axis notifications
 (debug, square at #<xoff>,#<yoff> rotate=#<rotate> scale=#<scale>)
 o<qpocket>call[#<toolno>][#<rpm>][#<dir>][#<fr>][#<cut>][#<zincr>][#<zsafe>][#<zstart>][#<x1>][#<y1>][#<x2>][#<y2>][#<x3>][#<y3>][#<x4>][#<y4>][#<scale>][#<rotate>][#<xoff>][#<yoff>][#<so>][#<g64tol>][#<spin_notify>][#<use_g43>][#<h_for_g43>][#<vb>]
 
@@ -53,7 +52,6 @@ o<qpocket>call[#<toolno>][#<rpm>][#<dir>][#<fr>][#<cut>][#<zincr>][#<zsafe>][#<z
        #<yoff> = 2
      #<rotate> = 30
       #<scale> = 1
-M110 ; clear axis notifications
 (debug, rectangle at #<xoff>,#<yoff> rotate=#<rotate> scale=#<scale>)
 o<qpocket>call[#<toolno>][#<rpm>][#<dir>][#<fr>][#<cut>][#<zincr>][#<zsafe>][#<zstart>][#<x1>][#<y1>][#<x2>][#<y2>][#<x3>][#<y3>][#<x4>][#<y4>][#<scale>][#<rotate>][#<xoff>][#<yoff>][#<so>][#<g64tol>][#<spin_notify>][#<vb>]
 
@@ -69,7 +67,6 @@ o<qpocket>call[#<toolno>][#<rpm>][#<dir>][#<fr>][#<cut>][#<zincr>][#<zsafe>][#<z
        #<yoff> = 2
      #<rotate> = 0
      #<scale> = 1
-M110 ; clear axis notifications
 (debug, parallelogram at #<xoff>,#<yoff> rotate=#<rotate> scale=#<scale>)
 o<qpocket>call[#<toolno>][#<rpm>][#<dir>][#<fr>][#<cut>][#<zincr>][#<zsafe>][#<zstart>][#<x1>][#<y1>][#<x2>][#<y2>][#<x3>][#<y3>][#<x4>][#<y4>][#<scale>][#<rotate>][#<xoff>][#<yoff>][#<so>][#<g64tol>][#<spin_notify>][#<vb>]
 
@@ -100,7 +97,6 @@ o<qpocket>call[#<toolno>][#<rpm>][#<dir>][#<fr>][#<cut>][#<zincr>][#<zsafe>][#<z
        #<yoff> = 0
      #<rotate> = 45
       #<scale> = 1
-M110 ; clear axis notifications
 (debug, triangle at #<xoff>,#<yoff> rotate=#<rotate> scale=#<scale>)
 o<qpocket>call[#<toolno>][#<rpm>][#<dir>][#<fr>][#<cut>][#<zincr>][#<zsafe>][#<zstart>][#<x1>][#<y1>][#<x2>][#<y2>][#<x3>][#<y3>][#<x4>][#<y4>][#<scale>][#<rotate>][#<xoff>][#<yoff>][#<so>][#<g64tol>][#<spin_notify>]
 
@@ -116,7 +112,6 @@ o<qpocket>call[#<toolno>][#<rpm>][#<dir>][#<fr>][#<cut>][#<zincr>][#<zsafe>][#<z
        #<yoff> = 2
      #<rotate> = 0
       #<scale> = 1
-M110 ; clear axis notifications
 (debug, kite at #<xoff>,#<yoff> rotate=#<rotate> scale=#<scale>)
 o<qpocket>call[#<toolno>][#<rpm>][#<dir>][#<fr>][#<cut>][#<zincr>][#<zsafe>][#<zstart>][#<x1>][#<y1>][#<x2>][#<y2>][#<x3>][#<y3>][#<x4>][#<y4>][#<scale>][#<rotate>][#<xoff>][#<yoff>][#<so>][#<g64tol>][#<spin_notify>]
 
@@ -132,7 +127,6 @@ o<qpocket>call[#<toolno>][#<rpm>][#<dir>][#<fr>][#<cut>][#<zincr>][#<zsafe>][#<z
        #<yoff> = -1
      #<rotate> = 0
       #<scale> = 1
-M110 ; clear axis notifications
 (debug, dart at #<xoff>,#<yoff> rotate=#<rotate> scale=#<scale>)
 o<qpocket>call[#<toolno>][#<rpm>][#<dir>][#<fr>][#<cut>][#<zincr>][#<zsafe>][#<zstart>][#<x1>][#<y1>][#<x2>][#<y2>][#<x3>][#<y3>][#<x4>][#<y4>][#<scale>][#<rotate>][#<xoff>][#<yoff>][#<so>][#<g64tol>][#<spin_notify>][#<vb>]
 
