@@ -10,6 +10,7 @@ export class ModelViewport {
   private busy = false
   private dirty = false
   private timeout?: number
+  private cancelLoad?: () => void
   private observer?: ResizeObserver
   private disposed = false
 
@@ -30,13 +31,16 @@ export class ModelViewport {
 
   load(file: string, bytes: ArrayBuffer) {
     return new Promise<void>((resolve, reject) => {
+      this.cancelLoad = () => reject(new Error('模型预览已关闭'))
       const fail = (message: string) => {
+        this.cancelLoad = undefined
         this.dispose()
         reject(new Error(message))
       }
       this.timeout = window.setTimeout(() => fail('模型解析超时'), 30000)
       this.renderer.onerror = () => fail('无法加载三维预览')
       this.renderer.onmessage = ({ data }) => {
+        if (this.disposed) return
         clearTimeout(this.timeout)
         if (data.error) return fail(data.error)
         const image: ImageData = data.image
@@ -46,6 +50,7 @@ export class ModelViewport {
         this.canvas.height = image.height
         context.putImageData(image, 0, 0)
         this.busy = false
+        this.cancelLoad = undefined
         resolve()
         if (this.dirty) this.draw()
       }
@@ -75,7 +80,10 @@ export class ModelViewport {
   }
 
   dispose() {
+    if (this.disposed) return
     this.disposed = true
+    this.cancelLoad?.()
+    this.cancelLoad = undefined
     clearTimeout(this.timeout)
     this.observer?.disconnect()
     this.controls?.dispose()

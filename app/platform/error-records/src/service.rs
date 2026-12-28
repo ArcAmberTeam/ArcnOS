@@ -12,12 +12,13 @@ use std::{
             net::{UnixDatagram, UnixListener, UnixStream},
         },
     },
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver, SyncSender},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Default)]
@@ -75,8 +76,7 @@ fn receive(_: &UnixDatagram) -> Result<(Vec<u8>, u32, i32)> {
     Err("Linux credentials required".into())
 }
 
-fn process_pending(cursor: &mut String) -> Result<()> {
-    let mut connection = database::connect().ok();
+fn export_pending(cursor: &mut String, batch: &mut Vec<(PathBuf, Event)>) -> Result<()> {
     let pending = Path::new(STATE).join("pending");
     let mut entries = fs::read_dir(pending)?.collect::<std::io::Result<Vec<_>>>()?;
     entries.sort_by_key(|entry| entry.file_name());
@@ -92,20 +92,113 @@ fn process_pending(cursor: &mut String) -> Result<()> {
         }
         let event: Event = serde_json::from_slice(&fs::read(entry.path())?)?;
         export::write(Path::new(EXPORT), &event)?;
-        if let Some(c) = &mut connection {
-            database::insert(c, &event)?;
-            fs::remove_file(entry.path())?;
-        }
-    }
-    if let Some(c) = &mut connection {
-        database::retain(c)?;
-    } else {
-        return Err("MySQL unavailable; events remain queued and exported".into());
+        batch.push((entry.path(), event));
     }
     Ok(())
 }
 
-fn query_server(listener: UnixListener, health: Arc<Health>) {
+fn validate_filter(filter: &str) -> Result<()> {
+    if !filter.is_empty()
+        && filter != "status"
+        && !categories::ALL.contains(&filter)
+        && uuid::Uuid::parse_str(filter).is_err()
+    {
+        return Err("Unknown error category or event ID".into());
+    }
+    Ok(())
+}
+
+//--------//
+// BEGIN: HistoryWorker
+struct HistoryRequest {
+    filter: String,
+    reply: SyncSender<serde_json::Value>,
+}
+
+fn history_worker(requests: Receiver<HistoryRequest>, health: Arc<Health>) {
+    let mut server = database::HistoryServer::new();
+    let mut cursor = String::new();
+    let mut last_error = String::new();
+    let mut last_cleanup = Instant::now();
+    let mut next_scan = Instant::now();
+    loop {
+        let wait = next_scan.saturating_duration_since(Instant::now());
+        let request = match requests.recv_timeout(wait) {
+            Ok(request) => Some(request),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+        let result = (|| -> Result<()> {
+            // Export first, even during cold startup or a database outage.
+            // A damaged entry must not discard the valid prefix of a batch.
+            let mut batch = Vec::new();
+            let exported = if Instant::now() >= next_scan {
+                next_scan = Instant::now() + Duration::from_secs(1);
+                export_pending(&mut cursor, &mut batch)
+            } else {
+                Ok(())
+            };
+            let demand = !batch.is_empty() || request.is_some();
+            server.poll(demand)?;
+            if !demand || server.stopping() {
+                return exported;
+            }
+            let starting = server.idle();
+            if starting {
+                health.set_database("starting");
+            }
+            server.with_connection(|connection| {
+                let writing = !batch.is_empty();
+                for (path, event) in batch {
+                    database::insert(connection, &event)?;
+                    fs::remove_file(path)?;
+                }
+                if starting || writing || last_cleanup.elapsed() >= Duration::from_secs(60) {
+                    database::retain(connection)?;
+                }
+                if let Some(request) = request {
+                    let rows = database::query(connection, &request.filter)?;
+                    let _ = request.reply.send(rows);
+                }
+                exported
+            })
+        })();
+        match result {
+            Ok(()) => {
+                last_error.clear();
+                health.set_database(server.state());
+            }
+            Err(error) => {
+                let message = crate::event::redact(&error.to_string());
+                if message != last_error {
+                    eprintln!("Error storage: {message}");
+                    betterlinuxcnc_error_client::report("error-records", "storage_error", &message);
+                }
+                health.set_database(&message);
+                last_error = message;
+            }
+        }
+        if last_cleanup.elapsed() >= Duration::from_secs(60) {
+            let _ = export::retain(Path::new(EXPORT));
+            last_cleanup = Instant::now();
+        }
+    }
+}
+// END: HistoryWorker
+//--------//
+
+impl Health {
+    fn set_database(&self, message: &str) {
+        if let Ok(mut status) = self.database.lock() {
+            if *status != message {
+                status.clear();
+                status.push_str(message);
+            }
+        }
+    }
+}
+
+fn query_server(listener: UnixListener, health: Arc<Health>, requests: SyncSender<HistoryRequest>) {
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else {
             continue;
@@ -145,7 +238,20 @@ fn query_server(listener: UnixListener, health: Arc<Health>) {
                     "exports":EXPORT}),
                 );
             }
-            database::query(filter).or_else(|_| export::query(Path::new(EXPORT), filter))
+            validate_filter(filter)?;
+            let (reply, result) = mpsc::sync_channel(1);
+            if requests
+                .try_send(HistoryRequest {
+                    filter: filter.into(),
+                    reply,
+                })
+                .is_ok()
+            {
+                if let Ok(rows) = result.recv_timeout(Duration::from_secs(7)) {
+                    return Ok(rows);
+                }
+            }
+            export::query(Path::new(EXPORT), filter)
         })();
         let reply = match reply {
             Ok(value) => value,
@@ -162,13 +268,7 @@ pub(crate) fn query(args: &[String]) -> Result<()> {
         return Err("Use errors [category|event-id|status]".into());
     }
     let filter = args.first().map(String::as_str).unwrap_or("");
-    if !filter.is_empty()
-        && filter != "status"
-        && !categories::ALL.contains(&filter)
-        && uuid::Uuid::parse_str(filter).is_err()
-    {
-        return Err("Unknown error category or event ID".into());
-    }
+    validate_filter(filter)?;
     let mut socket = UnixStream::connect(format!("{RUNTIME}/query.sock"))?;
     #[cfg(target_os = "linux")]
     {
@@ -241,48 +341,12 @@ pub(crate) fn run() -> Result<()> {
         format!("{RUNTIME}/query.sock"),
         fs::Permissions::from_mode(0o660),
     )?;
+    health.set_database("idle");
+    let (requests, receiver) = mpsc::sync_channel(1);
     let query_health = Arc::clone(&health);
-    std::thread::spawn(move || query_server(listener, query_health));
+    std::thread::spawn(move || query_server(listener, query_health, requests));
     let database_health = Arc::clone(&health);
-    std::thread::spawn(move || {
-        let mut child: Option<std::process::Child> = None;
-        let mut ticks: u64 = 0;
-        let mut cursor = String::new();
-        let mut last_error = String::new();
-        loop {
-            let running = child
-                .as_mut()
-                .is_some_and(|c| c.try_wait().ok() == Some(None));
-            let mut startup_error = None;
-            if !running {
-                match database::start() {
-                    Ok(process) => child = Some(process),
-                    Err(error) => {
-                        startup_error = Some(crate::event::redact(&error.to_string()));
-                    }
-                }
-            }
-            let result = process_pending(&mut cursor);
-            let message = startup_error.unwrap_or_else(|| {
-                result
-                    .map(|_| "ready".to_string())
-                    .unwrap_or_else(|error| crate::event::redact(&error.to_string()))
-            });
-            if message != "ready" && message != last_error {
-                eprintln!("Error storage: {message}");
-                betterlinuxcnc_error_client::report("error-records", "storage_error", &message);
-            }
-            last_error.clone_from(&message);
-            if let Ok(mut state) = database_health.database.lock() {
-                *state = message;
-            }
-            ticks += 1;
-            if ticks.is_multiple_of(60) {
-                let _ = export::retain(Path::new(EXPORT));
-            }
-            std::thread::sleep(Duration::from_secs(1));
-        }
-    });
+    std::thread::spawn(move || history_worker(receiver, database_health));
     loop {
         match receive(&socket).and_then(|(bytes, uid, pid)| Event::receive(&bytes, uid, pid)) {
             Ok(event) => match export::spool(&Path::new(STATE).join("pending"), &event) {

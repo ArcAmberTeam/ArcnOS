@@ -794,6 +794,12 @@ def verify_pa_configuration():
 
 def verify_maintenance_workspace(package, source, version):
     """Build through the installed non-root CLI; inspect artifacts without running CNC."""
+    tools = {"git", "cmake", "build-essential", "pkg-config", "rustup"}
+    required = run("dpkg-deb", "-f", str(package), "Depends").stdout.split(",")
+    optional = run("dpkg-deb", "-f", str(package), "Suggests").stdout.split(",")
+    require(tools.isdisjoint(item.split()[0] for item in required), "Runtime requires build tools")
+    require(tools <= {item.strip() for item in optional}, "Missing maintenance suggestions")
+    run("apt-get", "--yes", "--no-install-recommends", "install", *sorted(tools))
     helper = "/usr/lib/betterlinuxcnc/account-management/cnc-maint/cnc-maint-account"
     workspace = Path("/var/lib/betterlinuxcnc/build")
     ownership(str(workspace), "root", "root", 0o755)

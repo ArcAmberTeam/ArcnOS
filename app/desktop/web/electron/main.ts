@@ -1,19 +1,18 @@
 import { app, BrowserWindow, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { dirname, join } from 'node:path'
+import { createConnection } from 'node:net'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { performance } from 'node:perf_hooks'
 import { ControllerSession } from './session.js'
-import { ModelLibrary } from './model-library.js'
+import type { ModelLibrary } from './model-library.js'
 import { ManualController } from './manual-controller.js'
 import { MaintenanceTerminal } from './maintenance-terminal.js'
-import { getSystemInfo } from './system-info.js'
-import { adminSetupRequired, adminSudoStatus, enrollAdmin, maintenanceStatus, setAdminSudo, setMaintenanceEnabled } from './admin-sudo.js'
-import { axisParameters } from './axis-parameters.js'
-import { axisProfileStatus, requestAxisProfile } from './maintenance.js'
 import type { ControlState } from '../bridge.js'
 
 const kiosk = process.argv.includes('--kiosk') || process.env.BETTERCNC_KIOSK === '1'
 const desktopPreview = process.argv.includes('--desktop-preview')
+let handoff = process.env.BETTERCNC_KIOSK_HANDOFF
+delete process.env.BETTERCNC_KIOSK_HANDOFF
 if (process.platform === 'linux' && (kiosk || process.argv.includes('--kiosk-status'))) {
   app.disableHardwareAcceleration()
 }
@@ -33,6 +32,35 @@ let listening = false
 let sequence = 0
 let inFlight: number | undefined
 let latest: ControlState | undefined
+let painted = false
+let mounted = false
+
+// A visible frame and a live renderer are independent of machine connectivity.
+function notifyVisible() {
+  if (!kiosk || desktopPreview || !painted || !mounted || !window?.isVisible()
+    || process.platform !== 'linux' || !handoff || !/^[a-f0-9]{32}$/.test(handoff)) return
+  const socket = createConnection('\0betterlinuxcnc-visible-' + handoff)
+  handoff = undefined
+  socket.once('connect', () => socket.end())
+  socket.once('error', () => socket.destroy())
+  socket.setTimeout(1000, () => socket.destroy())
+  socket.unref()
+}
+
+async function openLibrary() {
+  const { ModelLibrary } = await import('./model-library.js')
+  const models = new ModelLibrary(join(app.isPackaged && !desktopPreview
+    ? '/var/lib/betterlinuxcnc/programs' : app.getPath('userData'), '3dlist'))
+  const examples = app.isPackaged ? join(process.resourcesPath, '3dlist') : join(app.getAppPath(), '../../../3dlist')
+  // A failed sample upgrade must not hide existing user models.
+  await models.initialize(examples).catch(error => console.error('Model library initialization failed', error))
+  return models
+}
+
+let library: Promise<ModelLibrary> | undefined
+function models() {
+  return library ??= openLibrary().catch(error => { library = undefined; throw error })
+}
 
 function publishState(state: ControlState) {
   if (!listening || !window || window.webContents.isDestroyed()) return
@@ -57,6 +85,16 @@ function authorize(event: IpcMainEvent | IpcMainInvokeEvent) {
   if (!trustedSender(event)) throw new Error('无效控制页面来源')
 }
 
+// Recheck the requesting frame after an optional adapter finishes loading.
+function onDemand<T>(load: () => Promise<T>) {
+  return async (event: IpcMainInvokeEvent) => {
+    authorize(event)
+    const adapter = await load()
+    authorize(event)
+    return adapter
+  }
+}
+
 app.whenReady().then(async () => {
   if (process.argv.includes('--kiosk-status')) {
     window = new BrowserWindow({
@@ -78,18 +116,13 @@ app.whenReady().then(async () => {
   ipcMain.on('terminal:resize', (event, id, cols, rows) => { if (trustedSender(event)) terminal.resize(id, cols, rows) })
   ipcMain.on('terminal:consumed', (event, id, length) => { if (trustedSender(event)) terminal.consumed(id, length) })
   ipcMain.on('terminal:close', (event, id) => { if (trustedSender(event)) terminal.close(id) })
-  ipcMain.handle('system:info', event => { authorize(event); return getSystemInfo() })
-  const models = new ModelLibrary(join(app.isPackaged && !desktopPreview
-    ? '/var/lib/betterlinuxcnc/programs' : app.getPath('userData'), '3dlist'))
-  const examples = app.isPackaged ? join(process.resourcesPath, '3dlist') : join(app.getAppPath(), '../../../3dlist')
-  // A library failure must never prevent access to the machine controls.
-  const ready = models.initialize(examples).catch(error => console.error('Model library initialization failed', error))
-  ipcMain.handle('models:list', async event => { authorize(event); await ready; return models.list() })
-  ipcMain.handle('models:read', (event, name, revision, file) => {
-    authorize(event)
-    return models.read(name, revision, file)
-  })
-  if (!desktopPreview) registerMachineHandlers(models)
+  const system = onDemand(() => import('./system-info.js'))
+  const catalog = onDemand(models)
+  ipcMain.handle('system:info', async event => (await system(event)).getSystemInfo())
+  ipcMain.handle('models:list', async event => (await catalog(event)).list())
+  ipcMain.handle('models:read', async (event, name, revision, file) =>
+    (await catalog(event)).read(name, revision, file))
+  if (!desktopPreview) registerMachineHandlers()
   window = new BrowserWindow({
     width: 1024, height: 632, minWidth: 760, minHeight: 600, backgroundColor: '#f5f5f7',
     title: desktopPreview ? 'BetterLinuxCNC · 离线预览' : 'BetterLinuxCNC', autoHideMenuBar: true,
@@ -106,6 +139,7 @@ app.whenReady().then(async () => {
   window.webContents.on('will-navigate', event => { void controller.stop(); event.preventDefault() })
   window.webContents.on('did-start-loading', () => {
     listening = false
+    mounted = false
     inFlight = undefined
     latest = undefined
     terminal.setEnabled(false)
@@ -119,6 +153,8 @@ app.whenReady().then(async () => {
   window.on('minimize', () => { void controller.stop() })
   window.on('hide', () => { void controller.stop() })
   window.on('closed', () => { terminal.setEnabled(false); controller.close(); window = undefined })
+  window.once('ready-to-show', () => { painted = true; notifyVisible() })
+  window.on('show', notifyVisible)
   await window.loadFile(page)
   if (!desktopPreview) {
     timer = setInterval(() => { controller.watchdog(); void controller.poll() }, 100)
@@ -127,41 +163,43 @@ app.whenReady().then(async () => {
   if (process.argv.includes('--smoke-test')) setTimeout(() => app.quit(), 1500)
 }).catch(error => { console.error(error); app.exit(1) })
 
-function registerMachineHandlers(models: ModelLibrary) {
+function registerMachineHandlers() {
   ipcMain.handle('control:demo', (event, revision, xyz, confirmed, fixture) => {
     authorize(event)
-    return controller.startDemo(() => models.verifyDemo(revision, fixture !== undefined), xyz, confirmed, fixture)
+    return controller.startDemo(async () => (await models()).verifyDemo(revision, fixture !== undefined), xyz, confirmed, fixture)
   })
   ipcMain.handle('control:demo-stop', event => { authorize(event); return controller.stopDemo() })
   ipcMain.handle('control:model', (event, name, revision, confirmed: unknown) => {
     authorize(event)
-    return controller.startModel(() => models.programPath(name, revision), confirmed)
+    return controller.startModel(async () => (await models()).programPath(name, revision), confirmed)
   })
-  ipcMain.handle('maintenance-account:status', event => { authorize(event); return maintenanceStatus() })
-  ipcMain.handle('maintenance-account:set', (event, enabled: unknown, password: unknown) => {
-    authorize(event)
+  const accounts = onDemand(() => import('./admin-sudo.js'))
+  const parameters = onDemand(() => import('./axis-parameters.js'))
+  const profiles = onDemand(() => import('./maintenance.js'))
+  ipcMain.handle('maintenance-account:status', async event => (await accounts(event)).maintenanceStatus())
+  ipcMain.handle('maintenance-account:set', async (event, enabled: unknown, password: unknown) => {
+    const account = await accounts(event)
     if (!window?.isFocused()) throw new Error('请在机床屏幕上操作')
-    return setMaintenanceEnabled(enabled, password)
+    return account.setMaintenanceEnabled(enabled, password)
   })
-  ipcMain.handle('admin-sudo:status', event => { authorize(event); return adminSudoStatus() })
-  ipcMain.handle('admin-sudo:setup-required', event => { authorize(event); return adminSetupRequired() })
-  ipcMain.handle('admin-sudo:enroll', (event, maintenancePassword: unknown, password: unknown) => {
-    authorize(event)
-    return enrollAdmin(maintenancePassword, password)
-  })
-  ipcMain.handle('admin-sudo:set', (event, enabled: unknown, password: unknown) => {
-    authorize(event)
-    return setAdminSudo(enabled, password)
-  })
-  ipcMain.handle('axis-profile:read', (event, count: unknown) => { authorize(event); return axisParameters(count) })
-  ipcMain.handle('axis-profile:save', (event, count: unknown, revision: unknown, changes: unknown) => {
-    authorize(event)
-    return axisParameters(count, { revision, changes })
-  })
-  ipcMain.handle('axis-profile:status', event => { authorize(event); return axisProfileStatus() })
-  ipcMain.handle('axis-profile:request', (event, count: unknown) => { authorize(event); return requestAxisProfile(count) })
+  ipcMain.handle('admin-sudo:status', async event => (await accounts(event)).adminSudoStatus())
+  ipcMain.handle('admin-sudo:setup-required', async event => (await accounts(event)).adminSetupRequired())
+  ipcMain.handle('admin-sudo:enroll', async (event, maintenancePassword: unknown, password: unknown) =>
+    (await accounts(event)).enrollAdmin(maintenancePassword, password))
+  ipcMain.handle('admin-sudo:set', async (event, enabled: unknown, password: unknown) =>
+    (await accounts(event)).setAdminSudo(enabled, password))
+  ipcMain.handle('axis-profile:read', async (event, count: unknown) =>
+    (await parameters(event)).axisParameters(count))
+  ipcMain.handle('axis-profile:save', async (event, count: unknown, revision: unknown, changes: unknown) =>
+    (await parameters(event)).axisParameters(count, { revision, changes }))
+  ipcMain.handle('axis-profile:status', async event => (await profiles(event)).axisProfileStatus())
+  ipcMain.handle('axis-profile:request', async (event, count: unknown) =>
+    (await profiles(event)).requestAxisProfile(count))
   ipcMain.handle('control:state', event => {
     authorize(event)
+    // The operator UI requests its initial snapshot from Vue's mount hook.
+    mounted = true
+    notifyVisible()
     return controller.state
   })
   ipcMain.on('control:state-consumed', (event, id: unknown) => {
@@ -177,7 +215,7 @@ function registerMachineHandlers(models: ModelLibrary) {
   ipcMain.handle('control:manual-home', (event, decision: unknown) => { authorize(event); return controller.finishManualHome(decision) })
   ipcMain.handle('control:home-all', (event, confirmed: unknown, revision) => {
     authorize(event)
-    return controller.homeAll(confirmed, revision === undefined ? undefined : () => models.verifyDemo(revision, true))
+    return controller.homeAll(confirmed, revision === undefined ? undefined : async () => (await models()).verifyDemo(revision, true))
   })
   ipcMain.handle('control:power', (event, enabled: unknown) => { authorize(event); return controller.setPower(enabled) })
   ipcMain.handle('control:block-delete', (event, enabled: unknown) => { authorize(event); return controller.setBlockDelete(enabled) })

@@ -3,6 +3,7 @@
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -56,6 +57,7 @@ class KioskSessionTests(unittest.TestCase):
             "os.environ.get('BETTERCNC_KIOSK'), 'fullscreen': "
             "os.environ.get('BETTERCNC_FULLSCREEN'), 'status_started': "
             f"os.path.exists({str(self.status_records)!r})"
+            ", 'handoff': os.environ.get('BETTERCNC_KIOSK_HANDOFF')"
             "}) + '\\n')\n"
             "if 'start' in sys.argv: sys.exit(int(os.environ.get('START_EXIT', '0')))\n"
         )
@@ -116,6 +118,17 @@ class KioskSessionTests(unittest.TestCase):
                 time.sleep(0.15)
                 self.assertIsNone(process.poll())
                 self.assertEqual(len(self.records.read_text().splitlines()), 3)
+                self.assertEqual(len(self.status_records.read_text().splitlines()), 1)
+                if status == 0:
+                    token = records[1]["handoff"]
+                    self.assertRegex(token, r"^[a-f0-9]{32}$")
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                        client.connect("\0betterlinuxcnc-visible-" + token)
+                    deadline = time.monotonic() + 5
+                    while len(self.status_records.read_text().splitlines()) == 1:
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(0.05)
+                    self.assertIsNone(process.poll())
                 process.terminate()
                 process.communicate(timeout=5)
                 events = [json.loads(line) for line in self.status_records.read_text().splitlines()]
@@ -129,6 +142,7 @@ class KioskSessionTests(unittest.TestCase):
         records = self.wait_for_start()
         self.assertEqual(records[1]["kiosk"], "0")
         self.assertEqual(records[1]["fullscreen"], "0")
+        self.assertEqual(records[1]["handoff"], "")
         self.assertFalse(self.status_records.exists())
         self.assertFalse(self.display_records.exists())
 
