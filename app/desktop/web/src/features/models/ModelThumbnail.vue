@@ -9,6 +9,7 @@ const canvas = ref<HTMLCanvasElement>()
 const unavailable = ref(false)
 let observer: IntersectionObserver
 let stopped = false
+let view: ModelViewport | undefined
 
 async function thumbnail() {
   if (stopped || !canvas.value) return
@@ -17,7 +18,10 @@ async function thumbnail() {
   const read = (file: string) => library.read(entry.name, entry.revision, file)
   if (entry.cover) {
     try {
-      const image = await createImageBitmap(new Blob([await read(entry.cover)]))
+      const bytes = await read(entry.cover)
+      if (stopped) return
+      const image = await createImageBitmap(new Blob([bytes]))
+      if (stopped) { image.close(); return }
       target.width = 640
       target.height = 480
       const scale = Math.max(640 / image.width, 480 / image.height)
@@ -28,7 +32,6 @@ async function thumbnail() {
     } catch { /* Fall back to a view of the part. */ }
   }
   for (const file of entry.models) {
-    let view: ModelViewport | undefined
     try {
       if (stopped) return
       const data = await read(file)
@@ -37,9 +40,9 @@ async function thumbnail() {
       await view.load(file, data)
       return
     } catch { /* Try the next available representation. */ }
-    finally { view?.dispose() }
+    finally { view?.dispose(); view = undefined }
   }
-  unavailable.value = true
+  if (!stopped) unavailable.value = true
 }
 
 onMounted(() => {
@@ -51,7 +54,7 @@ onMounted(() => {
   })
   observer.observe(canvas.value!)
 })
-onBeforeUnmount(() => { stopped = true; observer.disconnect() })
+onBeforeUnmount(() => { stopped = true; observer.disconnect(); view?.dispose() })
 </script>
 
 <template>
