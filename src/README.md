@@ -18,4 +18,4 @@ This directory contains the LinuxCNC control core and related tools. See root `V
 | [HAL](hal/README.md) | Signals, control components, and device drivers |
 | [RTAPI](rtapi/README.md) | Real-time runtime adaptation |
 
-This navigates the main control chain, not every upstream tool/driver directory. `emc/usr_intf/` retains QtVCP, Gmoccapy, and other tools. Native AXIS and its dedicated entry points were removed; not all native UIs were deleted.
+This navigates the main control chain, not every upstream tool/driver directory. `emc/usr_intf/` retains Gmoccapy and other GTK tools. The native AXIS and QtVCP interfaces and their dedicated entry points were removed; not all native UIs were deleted.

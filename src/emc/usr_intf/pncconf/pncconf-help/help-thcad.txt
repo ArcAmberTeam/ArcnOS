@@ -1,4 +1,4 @@
-QtPlasmaC THCAD Setup Page
+Arc Voltage Calibration Page
 
 Model:
 Select the model of the THCAD from one of 5, 10, or 300.

@@ -6,7 +6,7 @@ Own library run and binary startup for the independent application updater.
 
 ## Interfaces and feature placement
 
-Delegate implementation to private updater modules. Expose only the intended CLI/library contract; do not couple to Qt, CAM, HAL, or sibling implementation details.
+Delegate implementation to private updater modules. Expose only the intended CLI/library contract; do not couple to the frontend, CAM, HAL, or sibling implementation details.
 
 Read the [parent guide](../AGENTS.md) before changing this directory.
 

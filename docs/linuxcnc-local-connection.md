@@ -1,6 +1,6 @@
 # LinuxCNC dedicated-appliance installation and maintenance
 
-The application control chain always runs on the same host under the same operating account: QML → DesktopBackend → Unix socket → Python controller service → LinuxCNC. SSH is for maintenance, not machine-command transport.
+The application control chain always runs on the same host under the same operating account: Vue → restricted Electron IPC → Unix socket → Python controller service → LinuxCNC. SSH is for maintenance, not machine-command transport.
 
 This document distinguishes historically verified environments from `26.10.26.1` deployment steps. Written steps do not mean they were executed on the target; record commits, versions, and results for actual releases, migrations, login policies, and window checks separately. Local/target builds and source tests, including local Docker, are currently forbidden. GitHub CI alone builds/releases complete DEBs; targets only download, install, and accept runtime behavior.
 
@@ -8,10 +8,10 @@ This document distinguishes historically verified environments from `26.10.26.1`
 
 On 2026-10-25, the user authorized deployment under the old account through `teto@192.168.109.67`:
 
-- Repository `/home/teto/ArcAmberCNC`, Debian 13, real-time kernel, Python 3.13.5, PySide6 6.8.2.1.
+- Repository `/home/teto/ArcAmberCNC`, Debian 13, real-time kernel, Python 3.13.5.
 - Original `configs/zhulong-v2/烛龙V2.ini` used `DISPLAY = betterlinuxcnc`; root `launcher.json` contained existing INI, CAM address, and inbox settings.
 - X11 then used `DISPLAY=:0`, `XAUTHORITY=/home/teto/.Xauthority`, control endpoint `/run/user/1000/betterlinuxcnc/control.sock`, and a 1024×600 GUI.
-- After installation from `origin/main` `6a190df`, entry-point/QML hashes matched, the user service reported ready, and the GUI read real LinuxCNC state; the user confirmed usability.
+- After installation from `origin/main` `6a190df`, application entry-point hashes matched, the user service reported ready, and the GUI read real LinuxCNC state; the user confirmed usability.
 - Existing `launcher.json`, INI, VERSION/changelog edits, and untracked machine configuration were preserved. No home, jog, spindle, tool-change, or machining commands were sent. Historical enable/emergency-stop state does not represent current state or motion acceptance.
 
 Do not reuse these historical UIDs, Xauthority, or paths for the new `linuxcnc` account.
@@ -22,7 +22,7 @@ Do not reuse these historical UIDs, Xauthority, or paths for the new `linuxcnc` 
 | --- | --- |
 | `/usr/bin/betterlinuxcnc*` | Package-managed, root-owned application CLIs |
 | `/usr/sbin/betterlinuxcnc-appliance` | Explicit host configuration; administrative operations require root |
-| `/usr/lib/betterlinuxcnc`, `/usr/share/betterlinuxcnc` | Application modules, maintenance tools, QML; not user-writable |
+| `/usr/lib/betterlinuxcnc`, `/usr/share/betterlinuxcnc` | Application modules, maintenance tools, desktop assets; not user-writable |
 | `/usr/lib/linuxcnc/modules/zhulong_homing.so` | Fixed HOMEMOD; explicitly enabled only after matching 2.9.10 core/header verification |
 | `/usr/share/betterlinuxcnc/homing/provenance.json` | HOMEMOD/header hashes, source commit, software verification |
 | `/etc/betterlinuxcnc/launcher.json`, `machine/` | Migrated startup/INI/HAL/configuration copies, root-owned |
@@ -121,7 +121,7 @@ dpkg-query -W -f='${Package} ${Version}\n' betterlinuxcnc-qt
 
 `--check-connection` sends only `machine.status`, without session attachment/jog renewal; do not combine with `--ini`/`--program`. Exit 0 means machine connected, 2 service reachable/core disconnected, 1 endpoint/permission/protocol error. Use the user bus only after a real graphical login; do not substitute a temporary bus.
 
-Check together: actual fullscreen/touch UI, current account, absence of ordinary desktop/terminal access, private current-run `state.json` ready, real status, and installed QML/Python versions. Process logs live in `/var/log/betterlinuxcnc/launcher/<current-start-directory>/`; do not reuse old PIDs/screenshots/`~/.local/state`. UI file selection is confined to programs/inbox, not general host browsing.
+Check together: actual fullscreen/touch UI, current account, absence of ordinary desktop/terminal access, private current-run `state.json` ready, real status, and installed desktop/controller versions. Process logs live in `/var/log/betterlinuxcnc/launcher/<current-start-directory>/`; do not reuse old PIDs/screenshots/`~/.local/state`. UI file selection is confined to programs/inbox, not general host browsing.
 
 ## Fixed SSH maintenance interface
 

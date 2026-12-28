@@ -64,7 +64,7 @@ for num,temp in enumerate(sys.argv):
 # we set the log level early so the imported modules get the right level
 # The order is: VERBOSE, DEBUG, INFO, WARNING, ERROR, CRITICAL.
 
-from qtvcp import logger
+import linuxcnc_logger as logger
 LOG = logger.initBaseLogger('GScreen', log_file=None, log_level=logger.WARNING)
 
 if '-d' in sys.argv:

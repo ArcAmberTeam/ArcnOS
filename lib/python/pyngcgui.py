@@ -225,11 +225,6 @@ def default_send(filename):
     except:
         return False
 
-def send_to_axis(filename): # return True for success
-    # Retain the callback for old Glade configurations. Failure makes the
-    # caller offer Save File; never redirect a retired GUI action to motion.
-    print('Native AXIS has been removed; save the generated program to a file.')
-    return False
 
 def file_save(fname,title_message='Save File'):
     start_dir = os.path.dirname(fname)
@@ -3384,7 +3379,6 @@ Solo Options:
     [-N | --nom2]         (no m2 terminator (use %%))
     [-n | --noauto]       (save but do not automatically send result)
     [-k | --keyboard]     (use default popupkeybaord)
-    [-s | --sendtoaxis]   (send generated ngc file to axis gui)
 Notes:
       A set of files is comprised of a preamble, subfile, postamble.
       The preamble and postamble are optional.
@@ -3437,7 +3431,7 @@ def standalone_pyngcgui():
     send_f       = default_send
     try:
         options,remainder = getopt.getopt(sys.argv[1:]
-                          ,'a:Dd:hi:kK:Nnp:P:sS:t:v'
+                          ,'a:Dd:hi:kK:Nnp:P:S:t:v'
                           , ['autofile'
                             ,'demo='
                             ,'debug'
@@ -3450,7 +3444,6 @@ def standalone_pyngcgui():
                             ,'postamble='
                             ,'subfile='
                             ,'verbose'
-                            ,'sendtoaxis'
                             ,'nom2'
                             ]
                           )
@@ -3487,9 +3480,6 @@ def standalone_pyngcgui():
         if opt in ('-n','--noauto'):     noauto = True
         if opt in ('-v','--verbose'):
             vbose = True
-            continue
-        if opt in ('-s','--sendtoaxis'):
-            send_f = send_to_axis
             continue
     if remainder: subfilenames = remainder # ok for shell glob e.g., *.ngc
     demo = int(demo)

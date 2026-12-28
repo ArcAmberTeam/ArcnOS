@@ -2,7 +2,7 @@
 
 ## Purpose and ownership
 
-Own the Qt Quick Test launcher, public QML behavior tests, controlled backends, and visual-preview support.
+Own Python public-session behavior tests, controlled service fixtures, and deterministic program inputs. Browser UI checks live in ../web/tests/.
 
 ## Interfaces and feature placement
 
@@ -20,6 +20,6 @@ Extend an existing class/module when the new behavior belongs to it. Add a focus
 
 ## Child directory guides
 
-- [interactive/AGENTS.md](interactive/AGENTS.md): Own the test-only application host, controlled vendor interface, service host, and interactive control widgets.
+- [interactive/AGENTS.md](interactive/AGENTS.md): Own the controlled vendor interface and test-only service host.
 - [programs/AGENTS.md](programs/AGENTS.md): Own small deterministic G-code inputs used by desktop and preview tests.
-- [python/AGENTS.md](python/AGENTS.md): Verify public bettercnc.desktop and bettercnc.session behavior with controlled dependencies and real socket interfaces.
+- [python/AGENTS.md](python/AGENTS.md): Verify public bettercnc.session behavior with controlled dependencies and real socket interfaces.

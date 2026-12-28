@@ -57,7 +57,7 @@ class PyNgcGui(Gtk.Box,hal_actions._EMC_ActionBase):
                            ),
      'send_function_name': (GObject.TYPE_STRING
                            ,'Send Function'
-                           ,'default_send | send_to_axis | dummy_send'
+                           ,'default_send | dummy_send'
                            ,'default_send'
                            ,GObject.ParamFlags.READWRITE | GObject.ParamFlags.CONSTRUCT
                            ),
@@ -136,9 +136,9 @@ class PyNgcGui(Gtk.Box,hal_actions._EMC_ActionBase):
         send_function = None # None: let NgcGui handle it
         if   send_function_name == '':             send_function = pyngcgui.default_send
         elif send_function_name == 'dummy_send':   send_function = pyngcgui.dummy_send
-        elif send_function_name == 'send_to_axis': send_function = pyngcgui.send_to_axis
         elif send_function_name == 'default_send': send_function = pyngcgui.default_send
         else:
+            send_function = pyngcgui.dummy_send
             print(_('%s:unknown send_function<%s>')
                   % (g_module,send_function_name))
 

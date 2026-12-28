@@ -16,16 +16,18 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class NativeAxisRemovalTests(unittest.TestCase):
-    def test_native_application_is_absent_and_qt_assets_are_owned_locally(self):
+    def test_retired_applications_are_absent(self):
         for name in (
             "src/emc/usr_intf/axis", "share/axis", "bin/profile_axis",
             "lib/python/propertywindow.py", "docs/man/man1/axis.1",
-            "docs/man/man1/axis-remote.1",
+            "docs/man/man1/axis-remote.1", "lib/python/qtvcp", "share/qtvcp",
+            "src/emc/usr_intf/qtvcp", "src/emc/usr_intf/qtplasmac",
+            "scripts/setup_designer.in", "configs/sim/qtplasmac",
         ):
             with self.subTest(name=name):
                 self.assertFalse((ROOT / name).exists())
-        for name in ("axis-48x48.png", "NOTICE.md", "TOOLBAR-LICENSE"):
-            self.assertTrue((ROOT / "app/desktop/qml/BetterCnc/Catalog/assets" / name).is_file())
+        self.assertFalse((ROOT / "app/desktop/qml").exists())
+        self.assertFalse((ROOT / "app/desktop/python/bettercnc/desktop").exists())
 
     def test_install_manifests_do_not_ship_the_retired_gui(self):
         for name in (
@@ -34,11 +36,23 @@ class NativeAxisRemovalTests(unittest.TestCase):
         ):
             content = (ROOT / name).read_text()
             with self.subTest(name=name):
+                self.assertNotRegex(content, r"qtvcp|qtplasmac|setup_designer")
                 self.assertNotRegex(content, r"emc/usr_intf/axis|share/axis|README\.axis")
                 self.assertNotRegex(content, r"bin/axis(?:-remote)?(?:\s|$)")
                 self.assertNotRegex(content, r"man1/axis(?:-remote)?\.1")
         manifest = (ROOT / "debian/linuxcnc.install.in").read_text()
         self.assertIn("usr/share/linuxcnc/tk-support/", manifest)
+
+    def test_shipped_configurations_do_not_select_a_retired_display(self):
+        retired = re.compile(
+            r"^\s*DISPLAY\s*=\s*(?:[^\s]*/)?(?:axis|qtvcp)(?:\.py)?(?:\s|$)",
+            re.IGNORECASE | re.MULTILINE,
+        )
+        for directory in ("configs", "tests"):
+            for profile in (ROOT / directory).rglob("*.ini"):
+                if profile.is_file():
+                    with self.subTest(profile=profile.relative_to(ROOT)):
+                        self.assertNotRegex(profile.read_text(encoding="latin-1"), retired)
 
     def make_dry_run(self, target):
         with tempfile.TemporaryDirectory(prefix="linuxcnc-make-") as directory:
@@ -109,7 +123,7 @@ except (configparser.Error, ValueError):
             forbidden = bindir / "forbidden"
             forbidden.write_text('#!/bin/sh\nprintf "%s\\n" "$0" >> "$LAUNCH_TRACE"\nexit 99\n')
             forbidden.chmod(0o755)
-            for name in ("halcmd", "linuxcncsvr", "milltask", "axis", "axis.py", "realtime"):
+            for name in ("halcmd", "linuxcncsvr", "milltask", "axis", "axis.py", "qtvcp", "qtvcp.py", "realtime"):
                 (bindir / name).symlink_to(forbidden)
             values = {
                 "RUN_IN_PLACE": "no", "KERNEL_VERS": "", "EMC2_HOME": str(work),
@@ -123,8 +137,9 @@ except (configparser.Error, ValueError):
             ))
             trace = work / "calls"
             env = dict(os.environ, DISPLAY=":test", LAUNCH_TRACE=str(trace))
-            for display in ("axis", "axis -geometry 1024x768", str(bindir / "axis"),
-                            "axis.py", str(bindir / "axis.py")):
+            for display in ("", "axis", "axis -geometry 1024x768", str(bindir / "axis"),
+                            "axis.py", str(bindir / "axis.py"), "qtvcp qtdragon",
+                            str(bindir / "qtvcp.py") + " qtplasmac"):
                 with self.subTest(display=display):
                     ini = work / "machine.ini"
                     ini.write_text(
@@ -136,8 +151,11 @@ except (configparser.Error, ValueError):
                         text=True, capture_output=True, timeout=15,
                     )
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertIn("native AXIS GUI has been removed", result.stderr)
-                    self.assertIn("Configure the Qt interface", result.stderr)
+                    self.assertIn("[DISPLAY] DISPLAY", result.stderr)
+                    if display:
+                        self.assertIn("has been removed", result.stderr)
+                    else:
+                        self.assertIn("before starting this machine", result.stderr)
                     self.assertFalse(trace.exists(), trace.read_text() if trace.exists() else "")
 
 

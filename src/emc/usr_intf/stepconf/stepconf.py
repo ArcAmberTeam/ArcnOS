@@ -142,8 +142,7 @@ class Private_Data:
                                 ['base',_('Base Information'),True],
                                 ['pport1', _('Parallel Port 1'),True],['pport2', _('Parallel Port 2'),True],
                                 ['options',_('Options'), True],['halui_page', _('HALUI'), True],
-                                ['ubuttons',_('User Buttons'), False],
-                                ['thcad',_('QtPlasmaC THCAD'), False],
+                                ['thcad',_('Arc voltage calibration'), False],
                                 ['axisx', _('Axis X'), True],
                                 ['axisy', _('Axis Y'), True],['axisz', _('Axis Z'), True],
                                 ['axisu', _('Axis U'), True],['axisv', _('Axis V'), True],
@@ -322,10 +321,7 @@ class Data:
         self.ladderhaltype = 0 # no HAL connections specified
         self.ladderconnect = 1 # HAL connections allowed
 
-        self.select_axis = True
-        self.select_gmoccapy = False
-        self.select_qtdragon = False
-        self.select_qtplasmac = False
+        self.select_gmoccapy = True
 
         self.pin1inv = 0
         self.pin2inv = 0
@@ -433,20 +429,6 @@ class Data:
         self.createsymlink = 1
         self.createshortcut = 1
 
-        # QtPlasmaC
-        self.qtplasmacmode = 0
-        self.qtplasmacscreen = 0
-        self.qtplasmacestop = 0
-        self.qtplasmacdro = 0
-        self.qtplasmacerror = 0
-        self.qtplasmacstart = 0
-        self.qtplasmacpause = 0
-        self.qtplasmacstop = 0
-        self.qtplasmacpmx = ""
-        self.qtplasmac_bnames = ["OHMIC\\TEST","PROBE\\TEST","SINGLE\\CUT","NORMAL\\CUT","TORCH\\PULSE","FRAMING", "USER\\MANUAL",
-                                 "","","","","","","","","","","","",""]
-        self.qtplasmac_bcodes = ["ohmic-test","probe-test 10","single-cut","cut-type","torch-pulse 0.5","framing", "user-manual",
-                                 "","","","","","","","","","","","",""]
         self.thcadenc = 0
         self.voltsmodel = "10"
         self.voltsfjumper = "64"
@@ -628,6 +610,14 @@ class Data:
         converters = {'string': str, 'float': float, 'int': int, 'bool': str2bool, 'eval': eval}
 
         d = xml.dom.minidom.parse(open(filename, "r"))
+        retired = {"select_axis", "select_qtdragon", "select_qtplasmac"}
+        for prop in d.getElementsByTagName("property"):
+            if prop.getAttribute("name") in retired and prop.getAttribute("value") == "True":
+                message = _("This configuration uses a retired interface and cannot be edited here.")
+                if app:
+                    app.a.warning_dialog(message, True)
+                    return False
+                raise ValueError(message)
         for n in d.getElementsByTagName("property"):
             name = n.getAttribute("name")
             conv = converters[n.getAttribute('type')]
@@ -862,20 +852,6 @@ class StepconfApp:
         #self.write_readme(base)
         self.INI.write_inifile(base)
         self.HAL.write_halfile(base)
-        # qtplasmac specific
-        if self.d.select_qtplasmac:
-            # copy M190 file
-            if BASE == "/usr":
-                m190Path = os.path.join(BASE, 'share/doc/linuxcnc/examples/sample-configs/sim/qtplasmac/M190')
-            else:
-                m190Path = os.path.join(BASE, 'configs/sim/qtplasmac/M190')
-            shutil.copy(m190Path, os.path.join(base, 'M190'))
-            # different tool table for qtplasmac
-            filename = os.path.join(base, "tool.tbl")
-            file = open(filename, "w")
-            print("T0 P1 X0 Y0 ;torch", file=file)
-            print("T1 P2 X0 Y0 ;scribe", file=file)
-            file.close()
         self.copy(base, "tool.tbl")
         if self.warning_dialog(self._p.MESS_QUIT,False):
             Gtk.main_quit()

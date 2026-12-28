@@ -34,7 +34,7 @@ betterlinuxcnc-launch --config ./launcher.json
 
 Build requires the toolchain pinned by `app/platform/cam-link/rust-toolchain.toml`. Standalone build: `cargo build --manifest-path app/platform/cam-link/Cargo.toml --release --locked`; binary: `app/platform/cam-link/target/release/betterlinuxcnc-cam-link`. Standalone installation uses `cmake -S app/platform/cam-link -B build/services`, then build/install.
 
-Installed command remains `betterlinuxcnc-cam-link`; existing launcher `cam` configuration is unchanged. CMake builds/installs Rust by default, replacing the old Python CLI and removing installed `bettercnc_cam_link`. Python wheels no longer install this command; `python -m bettercnc_cam_link` is unsupported. `BETTERCNC_CAM_LINK_BINARY` can select a prebuilt binary for the same target. `BETTERCNC_BUILD_SYSTEM_SERVICES=OFF` is for Qt-only tests, not full installations.
+Installed command remains `betterlinuxcnc-cam-link`; existing launcher `cam` configuration is unchanged. CMake builds/installs Rust by default, replacing the old Python CLI and removing installed `bettercnc_cam_link`. Python wheels no longer install this command; `python -m bettercnc_cam_link` is unsupported. `BETTERCNC_CAM_LINK_BINARY` can select a prebuilt binary for the same target. `BETTERCNC_BUILD_SYSTEM_SERVICES=OFF` is for desktop-only checks, not full installations.
 
 Local controller/launcher remain Python; the Rust network service itself needs no Python runtime.
 
@@ -283,7 +283,7 @@ An authenticated TCP connection may send the following. Each held gesture uses a
 | `jog.keepalive` | Same jogId; renew only, never restart |
 | `jog.stop` | Same jogId; close this operation's control session |
 
-manual uses public Unix cam.jog.start/keepalive/stop and the existing Controller alongside Qt. Return control_in_use when another jog runs; never preempt motion. Accept only connected XYZ axes actually in world mode, without guessing joint mappings. Convert mm velocity using fresh linearUnits to native units/second with increment=0. Controller checks fresh homing, enable, emergency stop, busy state, and INI velocity limits without automatic homing, power-on, or program execution.
+manual uses public Unix cam.jog.start/keepalive/stop and the existing Controller alongside the desktop. Return control_in_use when another jog runs; never preempt motion. Accept only connected XYZ axes actually in world mode, without guessing joint mappings. Convert mm velocity using fresh linearUnits to native units/second with increment=0. Controller checks fresh homing, enable, emergency stop, busy state, and INI velocity limits without automatic homing, power-on, or program execution.
 
 CAM renews about every 150 ms while held. Rust forwards keepalive only after a new request on that connection, never in the background. After 450 ms without renewal, TCP disconnect, explicit stop, or shutdown, close this operation's Unix connection to revoke unsent steps/stop its jogging. The controller has a separate 600 ms lease. Late renewal cannot restore expired jogging; release and press again. Software leases are not hard real-time stop guarantees: native LinuxCNC/NML calls and scheduling can delay handling. Network leases never replace physical safety chains.
 

@@ -58,7 +58,7 @@ option add *Tree*background white
 set ::make_flat_user_dirs  1 ;# 0 ==> hierarchical
 
 # start on this node if no ~/.linuxcncrc:
-set ::default_start_node sim/axis/axis.ini
+set ::default_start_node sim/gmoccapy/gmoccapy.ini
 
 # exclude directories that should never be offered
 set ::exclude_list [list common]
@@ -76,8 +76,6 @@ set ::preferred_names [list \
                        gmoccapy \
                        gscreen \
                        touchy \
-                       ngcgui \
-                       axis \
                        by_machine \
                        by_interface \
                        sim \

@@ -13,7 +13,7 @@ from gi.repository import GLib
 JOGJOINT  = 1
 JOGTELEOP = 0
 
-# add try for QtVCP Designer and probably GTK GLADE editor too
+# Allow GTK UI editors to inspect widgets without a running controller.
 # The INI file is not available then
 try:
     inifile = linuxcnc.ini(os.environ['INI_FILE_NAME'])
@@ -270,8 +270,7 @@ class _GStat(GObject.GObject):
         self._is_all_homed = False
         self.set_timer()
 
-    # we put this in a function so qtvcp
-    # can override it to fix a seg fault
+    # Allow clients to override timer integration for their event loop.
     def set_timer(self):
         GLib.timeout_add(CYCLE_TIME, self.update)
 

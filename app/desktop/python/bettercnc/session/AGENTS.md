@@ -6,7 +6,7 @@ Own SessionClient, RemoteError, and read_machine_status using the Python standar
 
 ## Interfaces and feature placement
 
-Export through __init__.py. Keep framing, request lifecycle, and disconnect handling here; do not import Qt, native LinuxCNC, or controller internals, and never replay commands on reconnect.
+Export through __init__.py. Keep framing, request lifecycle, and disconnect handling here; do not import frontend frameworks, native LinuxCNC, or controller internals, and never replay commands on reconnect.
 
 Read the [parent guide](../AGENTS.md) before changing this directory.
 

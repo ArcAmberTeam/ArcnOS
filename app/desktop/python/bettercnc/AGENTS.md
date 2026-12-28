@@ -2,11 +2,11 @@
 
 ## Purpose and ownership
 
-Own application package metadata, including __version__, and the desktop/session subpackages.
+Own application package metadata, including __version__, and the session subpackage.
 
 ## Interfaces and feature placement
 
-Keep the package root small. It is not a shared state or utility store. Read each child guide before changing presentation or transport.
+Keep the package root small. It is not a shared state or utility store. Read each child guide before changing transport.
 
 Read the [parent guide](../AGENTS.md) before changing this directory.
 
@@ -20,5 +20,4 @@ Extend an existing class/module when the new behavior belongs to it. Add a focus
 
 ## Child directory guides
 
-- [desktop/AGENTS.md](desktop/AGENTS.md): Own main, DesktopBackend, QML engine composition, worker integration, program presentation, kiosk status, and public maintenance CLI adapters.
 - [session/AGENTS.md](session/AGENTS.md): Own SessionClient, RemoteError, and read_machine_status using the Python standard library.

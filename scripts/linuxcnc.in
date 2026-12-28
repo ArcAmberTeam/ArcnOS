@@ -24,11 +24,10 @@ fi
 
 # Force pyopengl (python3-opengl) to use its GLX backend, even
 # if we're running on Wayland where it would normally use EGL.
-# Similar for the Gtk and Qt backends.
+# Use the X11 backend for GTK.
 if [[ ! -v LINUXCNC_OPENGL_PLATFORM || "${LINUXCNC_OPENGL_PLATFORM}" == "glx" ]]; then
     export PYOPENGL_PLATFORM="x11"
     export GDK_BACKEND="x11"
-    export QT_QPA_PLATFORM="xcb"
 fi
 
 ################################################################################
@@ -485,6 +484,30 @@ function GetFromIniEx {
     retval="$1"
 }
 
+# Check the selected interface before updating any INI or starting the controller.
+GetFromIni DISPLAY DISPLAY
+if [[ ! "$retval" =~ [^[:space:]] ]]; then
+    echo "Set [DISPLAY] DISPLAY to an installed interface before starting this machine." >&2
+    exit 1
+fi
+EMCDISPLAY=`(set -- $retval ; echo $1 )`
+EMCDISPLAYARGS=`(set -- $retval ; shift ; echo $* )`
+
+case $EMCDISPLAY in
+    axis|*/axis|axis.py|*/axis.py)
+        echo "The native AXIS GUI has been removed from BetterLinuxCNC." >&2
+        echo "Update [DISPLAY] DISPLAY to an available controller interface." >&2
+        echo "Configure the desktop interface and its independent service for your controller session." >&2
+        exit 1
+        ;;
+    qtvcp|*/qtvcp|qtvcp.py|*/qtvcp.py)
+        echo "The native QtVCP interface has been removed from BetterLinuxCNC." >&2
+        echo "Update [DISPLAY] DISPLAY to an available controller interface." >&2
+        exit 1
+        ;;
+    tkemc) EMCDISPLAY=tklinuxcnc ;;
+esac
+
 # 2.1.5 check version
 GetFromIni VERSION EMC
 if [ "$retval" != "1.1" ]; then
@@ -501,17 +524,10 @@ if [ "$retval" != "1.1" ]; then
     esac
 fi
 
-# 2.1.6 check if PlasmaC config, if true it requires migration to QtPlasmaC
+# Reject retired plasma configurations before starting any controller process.
 if [ `$INIVAR -ini "$INIFILE" -var MODE -sec PLASMAC 2> /dev/null` ]; then
-    echo -e "\nThis is a PlasmaC configuration, it requires migrating to QtPlasmac.\n"
-    exitstr=$(qtplasmac-plasmac2qt "$INIFILE")
-    exitval=$?
-    case "$exitval" in
-        0) echo -e "$exitstr";;
-        2) echo -e "Migration cancelled by user.\nPlasmaC is not available in LinuxCNC 2.9 and later.\n";;
-        *) echo -e "QtPlasmaC migration failed with an unknown error.\n";;
-    esac
-    exit 0
+    echo "The legacy PlasmaC interface is unavailable in this distribution." >&2
+    exit 1
 fi
 
 @TCLSH@ $HALLIB_DIR/check_config.tcl "$INIFILE"
@@ -560,21 +576,6 @@ EMCSERVER=linuxcncsvr
 # 2.7. get halui information
 GetFromIniQuiet HALUI HAL
 HALUI=$retval
-
-# 2.8. get display information
-GetFromIni DISPLAY DISPLAY
-EMCDISPLAY=`(set -- $retval ; echo $1 )`
-EMCDISPLAYARGS=`(set -- $retval ; shift ; echo $* )`
-
-case $EMCDISPLAY in
-    axis|*/axis|axis.py|*/axis.py)
-        echo "The native AXIS GUI has been removed from BetterLinuxCNC." >&2
-        echo "Update [DISPLAY] DISPLAY to an available controller interface." >&2
-        echo "Configure the Qt interface and its independent service for your controller session." >&2
-        exit 1
-        ;;
-    tkemc) EMCDISPLAY=tklinuxcnc ;;
-esac
 
 # 2.9. get NML config information
 GetFromIniEx NML_FILE LINUXCNC NML_FILE EMC @DEFAULT_NMLFILE@
