@@ -142,6 +142,15 @@ def main():
         str(BASE / "mysql/usr/sbin/mysqld"),
     )
     assert (BASE / "mysql/usr/share/mysql-8.4/english/errmsg.sys").is_file()
+    log_dir = Path("/var/log/betterlinuxcnc/launcher/ci-idle")
+    log_dir.mkdir()
+    os.chown(log_dir, 0, group)
+    log_dir.chmod(0o750)
+    log = log_dir / "linuxcnc-idle.log"
+    log.write_text("Startup complete\n")
+    os.chown(log, 0, group)
+    log.chmod(0o640)
+    ledger = STATE / "native-offsets.json"
     with tempfile.TemporaryFile(mode="w+") as output:
         service = subprocess.Popen(
             [
@@ -159,18 +168,30 @@ def main():
             stderr=output,
         )
         try:
+            pid_file = RUNTIME / "mysql/mysql.pid"
+            wait(lambda: query("status")["database"] == "idle", "Collector did not start idle")
+            assert query("status")["pending"] == 0
+            wait(
+                lambda: json.loads(ledger.read_text())[str(log)][1] == log.stat().st_size,
+                "Native log position was not saved",
+            )
+            written = ledger.stat().st_mtime_ns
+            time.sleep(2.5)
+            assert ledger.stat().st_mtime_ns == written, "Idle log position was rewritten"
+            assert not pid_file.exists(), "Passive health checks started MySQL"
+            assert not (RUNTIME / "mysql/mysql.sock").exists()
+            emit(
+                "invalid parameter: rotary speed exceeds limit password=private-test-token"
+            )
             wait(
                 lambda: query("status")["database"] == "ready",
-                "MySQL did not become ready",
+                "A queued event did not start MySQL",
             )
             assert (BASE / "mysql/usr/sbin/mysqld").read_bytes()[:4] == b"\x7fELF"
             password = (STATE / "mysql-password").read_bytes()
             assert len(password) == 64
             run(str(BINARY), "provision")
             assert (STATE / "mysql-password").read_bytes() == password
-            emit(
-                "invalid parameter: rotary speed exceeds limit password=private-test-token"
-            )
             records = wait(
                 lambda: query("parameters")["events"], "Missing parameter event"
             )
@@ -234,7 +255,7 @@ assert not vendor.calls
             assert denied.returncode != 0
 
             # Pause only the test database; control clients remain nonblocking and exports persist.
-            mysql_pid = int((RUNTIME / "mysql/mysql.pid").read_text())
+            mysql_pid = int(pid_file.read_text())
             os.kill(mysql_pid, signal.SIGSTOP)
             try:
                 before = time.monotonic()
@@ -271,8 +292,20 @@ assert not vendor.calls
                 )
                 == 1
             )
+            # Only passive probes during the idle period. Check real shutdown,
+            # then require a cold history read to recover the original row.
+            wait(
+                lambda: query("status")["database"] == "idle" and not pid_file.exists(),
+                "Idle MySQL did not shut down",
+            )
+            assert not Path(f"/proc/{mysql_pid}").exists()
+            assert not (RUNTIME / "mysql/mysql.sock").exists()
+            history = query(record["event_id"])
+            assert history["database"] == "MySQL" and history["events"] == [record]
+            assert int(pid_file.read_text()) != mysql_pid
+            assert (STATE / "mysql-password").read_bytes() == password
             print(
-                "Real MySQL persistence, Controller errors, exports, credential boundaries and outage replay passed"
+                "On-demand MySQL, idle shutdown, persistence, Controller errors, exports, credential boundaries and outage replay passed"
             )
         except Exception:
             diagnostics = subprocess.run(
@@ -299,6 +332,8 @@ assert not vendor.calls
         finally:
             os.killpg(service.pid, signal.SIGTERM)
             service.wait(timeout=65)
+            log.unlink()
+            log_dir.rmdir()
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ pub(crate) fn run() {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
+    let mut dirty = false;
     loop {
         let mut paths = Vec::<PathBuf>::new();
         if let Ok(runs) = fs::read_dir("/var/log/betterlinuxcnc/launcher") {
@@ -69,16 +70,24 @@ pub(crate) fn run() {
                     let event = Event::receive(&input, info.uid(), 0)?;
                     export::spool(&Path::new(STATE).join("pending"), &event)?;
                 }
-                offsets.insert(key, (info.ino(), start + consumed as u64));
+                let next = (info.ino(), start + consumed as u64);
+                if offsets.get(&key) != Some(&next) {
+                    offsets.insert(key, next);
+                    dirty = true;
+                }
                 Ok(())
             })();
             if result.is_err() {
                 continue;
             }
         }
+        let count = offsets.len();
         offsets.retain(|path, _| paths.iter().any(|p| p.to_string_lossy() == path.as_str()));
-        if let Ok(bytes) = serde_json::to_vec(&offsets) {
-            let _ = export::atomic(&ledger, &bytes);
+        dirty |= count != offsets.len();
+        if dirty {
+            if let Ok(bytes) = serde_json::to_vec(&offsets) {
+                dirty = export::atomic(&ledger, &bytes).is_err();
+            }
         }
         std::thread::sleep(Duration::from_secs(2));
     }

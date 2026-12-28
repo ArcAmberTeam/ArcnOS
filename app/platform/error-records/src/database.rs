@@ -6,7 +6,7 @@ use std::{
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
     process::{Child, Command, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(crate) const DATA: &str = "/var/lib/mysql/betterlinuxcnc-errors";
@@ -18,7 +18,7 @@ fn options(password: Option<String>) -> OptsBuilder {
         .read_timeout(Some(Duration::from_secs(3)))
         .write_timeout(Some(Duration::from_secs(3)))
 }
-pub(crate) fn connect() -> Result<Conn> {
+fn connect() -> Result<Conn> {
     let password = fs::read_to_string(format!("{}/mysql-password", crate::STATE))?;
     let mut connection = Conn::new(options(Some(password)))?;
     connection.query_drop("USE betterlinuxcnc_errors")?;
@@ -47,7 +47,7 @@ fn server() -> Command {
     command.stdin(Stdio::null());
     command
 }
-pub(crate) fn start() -> Result<Child> {
+fn start() -> Result<Child> {
     let private = Path::new(crate::RUNTIME).join("mysql");
     fs::create_dir_all(&private)?;
     fs::set_permissions(&private, fs::Permissions::from_mode(0o700))?;
@@ -140,8 +140,7 @@ pub(crate) fn insert(connection: &mut Conn, event: &Event) -> Result<()> {
         (&event.event_id, event.received_ms, &event.category, &event.source, serde_json::to_string(event)?))?;
     Ok(())
 }
-pub(crate) fn query(filter: &str) -> Result<serde_json::Value> {
-    let mut c = connect()?;
+pub(crate) fn query(c: &mut Conn, filter: &str) -> Result<serde_json::Value> {
     let version: Option<String> = c.query_first("SELECT VERSION()")?;
     let rows: Vec<String> = if filter.is_empty() {
         c.query("SELECT CAST(document AS CHAR) FROM events ORDER BY sequence DESC LIMIT 100")?
@@ -163,6 +162,86 @@ pub(crate) fn query(filter: &str) -> Result<serde_json::Value> {
         serde_json::json!({"database":"MySQL", "server_version":version, "events":records,"limit":100}),
     )
 }
+
+//--------//
+// BEGIN: HistoryServer
+/// Only the storage worker owns the child. Never read a PID file to signal a process.
+pub(crate) struct HistoryServer {
+    child: Option<Child>,
+    stopping: bool,
+    last_use: Instant,
+}
+
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+impl HistoryServer {
+    pub(crate) fn new() -> Self {
+        Self {
+            child: None,
+            stopping: false,
+            last_use: Instant::now(),
+        }
+    }
+
+    pub(crate) fn state(&self) -> &'static str {
+        if self.stopping {
+            "stopping"
+        } else if self.idle() {
+            "idle"
+        } else {
+            "ready"
+        }
+    }
+
+    pub(crate) fn idle(&self) -> bool {
+        self.child.is_none()
+    }
+
+    pub(crate) fn stopping(&self) -> bool {
+        self.stopping
+    }
+
+    pub(crate) fn poll(&mut self, demand: bool) -> Result<()> {
+        if let Some(child) = self.child.as_mut() {
+            // A request racing normal shutdown can reuse its time budget for
+            // a clean restart. Never stall the collector or start a second child.
+            if demand && self.stopping {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while child.try_wait()?.is_none() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+            if child.try_wait()?.is_some() {
+                self.child = None;
+                self.stopping = false;
+            } else if !demand && !self.stopping && self.last_use.elapsed() >= IDLE_TIMEOUT {
+                // SIGTERM asks mysqld to flush and shut down. Reap before any restart.
+                if unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) } != 0 {
+                    return Err(std::io::Error::last_os_error().into());
+                }
+                self.stopping = true;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn with_connection(
+        &mut self,
+        work: impl FnOnce(&mut Conn) -> Result<()>,
+    ) -> Result<()> {
+        if self.stopping {
+            return Err("MySQL is shutting down".into());
+        }
+        if self.child.is_none() {
+            self.child = Some(start()?);
+        }
+        let result = connect().and_then(|mut connection| work(&mut connection));
+        self.last_use = Instant::now();
+        result
+    }
+}
+// END: HistoryServer
+//--------//
 pub(crate) fn retain(c: &mut Conn) -> Result<()> {
     let policy = crate::config::get();
     c.exec_drop(

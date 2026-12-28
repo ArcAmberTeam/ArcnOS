@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 手动控制页，包含机床概览、移动控制和轴配置入口。
 // Manual Control page with the machine overview, jog controls, and axis configuration.
-import { computed, onUnmounted, ref, watch, watchEffect } from 'vue'
+import { computed, defineAsyncComponent, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { ChevronLeft, ChevronRight } from '@lucide/vue'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -10,9 +10,9 @@ import { SidebarMenuButton } from '@/components/ui/sidebar'
 import { jogAxes, type AxisCount, type AxisProfileBridge, type ControlState, type JogAxis, type JogDirection, type JogRequest } from '../../../bridge'
 import AxisJogPad from './AxisJogPad.vue'
 import { previewFiles } from './axis-preview'
-import AxisConfigurationPanel from './AxisConfigurationPanel.vue'
 import MachineStatusCards from './MachineStatusCards.vue'
 
+const AxisConfigurationPanel = defineAsyncComponent(() => import('./AxisConfigurationPanel.vue'))
 const props = defineProps<{ state: ControlState; error: string; profiles?: AxisProfileBridge; submittingHome: boolean }>()
 const emit = defineEmits<{ start: [request: JogRequest]; stop: []; home: [confirmed: true]; power: [enabled: boolean]; spindle: [direction: -1 | 0 | 1, rpm?: number]; flood: [enabled: boolean]; feed: [ratio: number] }>()
 const showAxes = ref(false)
