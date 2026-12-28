@@ -136,16 +136,22 @@ fn context(allow_setup: bool) -> Result<(Manager, PathBuf, u32)> {
     let socket = runtime(uid)?;
     let manager = Manager::account(&config.user, uid);
     if allow_setup && !install::present(&config.config)? {
-        let setup: serde_json::Value = serde_json::from_slice(&trusted_read(Path::new(
-            "/etc/betterlinuxcnc/startup-configuration/launcher.json",
-        ))?)?;
-        let runtime = Path::new("/etc/betterlinuxcnc/startup-configuration/generated/runtime.json");
-        let generated = matches!(setup["mode"].as_str(), Some("jog" | "ready"))
+        // Use the same read-only native profile verification as the launcher.
+        let status =
+            super::command("/usr/lib/betterlinuxcnc/manage-ini/betterlinuxcnc-startup-config")
+                .arg("status")
+                .output()?;
+        if !status.status.success() || status.stdout.len() > 16384 {
+            return Err("未确认启动配置，拒绝更新".into());
+        }
+        let setup: serde_json::Value = serde_json::from_slice(&status.stdout)?;
+        let runtime = Path::new("/etc/betterlinuxcnc/startup-configuration/generated/runtime.ini");
+        let generated = matches!(setup["runtime"].as_str(), Some("jog" | "ready"))
             && setup["selected_axis_count"] == 5
-            && serde_json::from_slice::<serde_json::Value>(&trusted_read(runtime)?)?
-                == serde_json::json!({"ini":"axis-5.ini"});
+            && trusted_read(runtime)?.as_slice() == b"[RUNTIME]\nINI = axis-5.ini\n";
         if setup["schema_version"] != 1
-            || (!generated && (setup["mode"] != "setup" || install::present(runtime)?))
+            || setup["setup"] != true
+            || (!generated && (setup["runtime"] != "setup" || install::present(runtime)?))
             || install::present(Path::new("/etc/betterlinuxcnc/.migration"))?
             || install::present(Path::new("/etc/betterlinuxcnc/machine"))?
             || (!generated

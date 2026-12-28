@@ -9,12 +9,12 @@ from pathlib import Path
 from bettercnc_error_records import install_exception_hooks, report
 
 from ._autostart import GENERATED, run_kiosk_session, start_session
-from ._config import load
+from ._config import load, load_generated
 from ._configuration_lease import configuration_lease
 from ._supervisor import RecoveryBlocked, Runtime
 
 MACHINE = Path("/etc/betterlinuxcnc/launcher.json")
-SETUP = MACHINE.parent / "startup-configuration" / "launcher.json"
+SETUP = MACHINE.parent / "startup-configuration" / "launcher.ini"
 STARTUP_SERVICE = "/usr/lib/betterlinuxcnc/manage-ini/betterlinuxcnc-startup-config"
 
 
@@ -42,7 +42,7 @@ def _run_generated(args):
         subprocess.run(
             ["/usr/sbin/betterlinuxcnc-appliance", "verify-homing"], check=True, timeout=60
         )
-        config = load(GENERATED)
+        config = load_generated(GENERATED)
         if args.check:
             print(
                 json.dumps(
@@ -75,6 +75,11 @@ def main(argv=None):
     session.add_argument("--kiosk-session", action="store_true", help="保持专用 X11 CNC 会话")
     args = parser.parse_args(argv)
     try:
+        # Preserve old command lines without opening a legacy document.
+        if args.config == SETUP.with_suffix(".json"):
+            args.config = SETUP
+        if args.config == GENERATED.with_suffix(".json"):
+            args.config = GENERATED
         if args.kiosk_session:
             if args.config == SETUP:
                 _setup_status()

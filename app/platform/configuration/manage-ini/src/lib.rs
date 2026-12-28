@@ -2,6 +2,7 @@
 
 mod axis_parameters;
 mod axis_preview;
+mod axis_wire;
 mod commands;
 mod configuration;
 mod ini;

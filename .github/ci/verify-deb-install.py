@@ -455,7 +455,7 @@ def verify_pa_editor(helper):
     print("PASS installed PA local and SSH editor, completion, rejected writes, undo, save and discard")
 
 
-def verify_startup_configuration():
+def verify_startup_configuration(source):
     """Use real peer credentials on a disposable Unix socket, without starting a service."""
     helper = "/usr/lib/betterlinuxcnc/manage-ini/betterlinuxcnc-startup-config"
     root = Path("/etc/betterlinuxcnc/startup-configuration")
@@ -469,10 +469,12 @@ with socket.socket(socket.AF_UNIX) as connection:
     connection.connect(sys.argv[1])
     connection.sendall(sys.argv[2].encode())
     connection.shutdown(socket.SHUT_WR)
-    print(connection.makefile().read())
+    sys.stdout.write(connection.makefile().read())
 """
 
     def request(payload):
+        native = isinstance(payload, str)
+        frame = payload if native else json.dumps(payload)
         with tempfile.TemporaryDirectory(dir="/run") as tmp, socket.socket(socket.AF_UNIX) as server:
             address = str(Path(tmp) / "request.sock")
             os.chmod(tmp, 0o711)
@@ -482,7 +484,7 @@ with socket.socket(socket.AF_UNIX) as connection:
             server.listen(1)
             server.settimeout(10)
             with subprocess.Popen(
-                ["runuser", "-u", "linuxcnc", "--", "python3", "-c", client, address, json.dumps(payload)],
+                ["runuser", "-u", "linuxcnc", "--", "python3", "-c", client, address, frame],
                 stdout=subprocess.PIPE, text=True,
             ) as peer:
                 connection, _ = server.accept()
@@ -490,50 +492,119 @@ with socket.socket(socket.AF_UNIX) as connection:
                     subprocess.run([helper, "serve"], stdin=connection, stdout=connection, check=True, timeout=20)
                 output, _ = peer.communicate(timeout=20)
                 require(peer.returncode == 0, "Operator client failed")
-                return json.loads(output)
+                if not native:
+                    return json.loads(output)
+                require(output.endswith("\n.\n"), "Incomplete native parameter response")
+                header, *fields = output[:-3].split("\n")
+                if header.startswith("error "):
+                    return {"error": header[6:]}
+                require(re.fullmatch("ok [a-f0-9]{64}", header), "Missing native revision")
+                return {"revision": header[3:], "values": dict(line.split("=", 1) for line in fields)}
+
+    def native_files():
+        return {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    def legacy_layout(documents=None):
+        # Reproduce the previous installed layout in this disposable container only.
+        require((root / "launcher.ini").is_file(), "Missing native startup configuration")
+        (root / "launcher.ini").unlink()
+        for path in (root / "generated").glob("axis-*.ini"):
+            path.write_text(path.read_text().split("\n[BETTERCNC_SETUP]\n", 1)[0])
+        if documents is None:
+            fixture = source / "app/platform/configuration/manage-ini/tests/legacy"
+            documents = {old.relative_to(fixture): old.read_bytes() for old in fixture.rglob("*.json")}
+        for name, data in documents.items():
+            target = root / name
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(data)
+            target.chmod(0o644)
+        marker = root / "generated/runtime.ini"
+        if marker.exists():
+            marker.unlink()
+            marker.with_suffix(".json").write_text('{"ini": "axis-5.ini"}\n')
+
+    def verify_custom_migration(revision):
+        previous = native_files()
+        legacy = {}
+        for target in ("launcher.json", "mesa.json", "motors.json", "estop.json", "X.json", "Y.json", "Z.json", "B.json", "C.json"):
+            doc = request({"operation": "read_json", "target": target})
+            require(doc["revision"] == revision and json.loads(doc["content"]), "PA view mismatch")
+            require(not (root / doc["label"]).exists(), "Virtual PA view was written to disk")
+            legacy[doc["label"]] = doc["content"].encode()
+        legacy_layout(legacy)
+        run(helper, "init")
+        require(native_files() == previous, "Migration changed custom parameters, wiring or authorization")
+        require(request("read 5\n.\n")["revision"] == revision, "Migration changed the profile revision")
 
     launcher.unlink()
     try:
+        initial_files = native_files()
+        require(len(initial_files) == 7 and all(p.suffix in (".ini", ".hal") for p in initial_files),
+                "Unexpected startup configuration intermediates")
+        require(not list(Path("/usr/share/betterlinuxcnc/startup-configuration").rglob("*.json")),
+                "Package still ships JSON parameter defaults")
+        legacy_layout()
+        run(helper, "init")
+        require(native_files() == initial_files, "Native conversion changed legacy defaults")
+        legacy_layout()
         entry = root / "launcher.json"
         estop = root / "estop.json"
         original = json.loads(entry.read_text())
         require(original.get("estop") == estop.name, "Missing stop policy reference")
         require(not json.loads(estop.read_text())["external_enabled"], "Unexpected external input")
-        # Emulate the previous offline layout and verify that migration is additive.
-        previous = {path: path.read_bytes() for path in root.rglob("*")
-                    if path.is_file() and path not in (entry, estop)}
         estop.unlink()
+        previous = native_files()
         require(subprocess.run([helper, "init"], capture_output=True).returncode != 0,
                 "A referenced stop policy was silently replaced")
+        require(native_files() == previous, "Failed migration replaced the source files")
         original.pop("estop")
         entry.write_text(json.dumps(original))
+        hal = root / "generated/axis-5.hal"
+        before = hal.read_bytes()
+        hal.write_bytes(before + b"# external change\n")
+        require(subprocess.run([helper, "init"], capture_output=True).returncode != 0,
+                "Mismatched legacy wiring was overwritten")
+        require(entry.exists() and hal.read_bytes() != before, "Migration failed to preserve original wiring")
+        hal.write_bytes(before)
         run(helper, "init")
-        require(json.loads(entry.read_text())["estop"] == estop.name and estop.is_file(),
-                "Legacy settings did not gain the stop policy")
-        require(all(path.read_bytes() == data for path, data in previous.items()),
-                "Legacy settings or derived files changed during migration")
-        initial = request({"operation": "read", "count": 5})
-        require(initial["values"]["axes"] == "XYZBC", "Five-axis JSON defaults unavailable")
+        require(native_files() == initial_files, "Legacy stop policy migration changed machine settings")
+        initial = request("read 5\n.\n")
+        require(initial == request({"operation": "read", "count": 5}), "Legacy client returned different settings")
+        require(initial["values"]["axes"] == "XYZBC", "Five-axis native defaults unavailable")
         for index, axis in enumerate("XYZBC"):
             require(initial["values"][f"{axis}.drive"] == str(index), "Incorrect five-axis drive")
-        edit = {"operation": "save", "count": 5, "revision": initial["revision"], "changes": {
-            "Z.drive": "0",
-            "X.maxFeed": "120", "X.scale": "320", "X.direction": "negative", "X.drive": "2",
-            "mesa.model": "7i92", "mesa.address": "192.0.2.7", "mesa.stepgens": "5",
-        }}
+        edit = (f"save 5 {initial['revision']}\nZ.drive=0\nX.maxFeed=120\nX.scale=320\n"
+                "X.direction=negative\nX.drive=2\nmesa.model=7i92\nmesa.address=192.0.2.7\nmesa.stepgens=5\n.\n")
+        for bad in (edit[:-2], edit.replace("X.scale=320", "X.scale=320\nX.scale=10"),
+                    edit.replace("X.drive=2", "X.drive=1")):
+            require("error" in request(bad), "Unsafe or incomplete native edit accepted")
+        with Path("/var/lib/betterlinuxcnc/configuration.lock").open() as lease:
+            fcntl.flock(lease, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            require("error" in request(edit), "Native save ignored the control lease")
+        with Path("/var/lib/betterlinuxcnc/recovery/snapshots/.lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            require("error" in request(edit), "Native save ignored a backup error")
+        require(native_files() == initial_files, "Rejected edit altered the native configuration")
         result = request(edit)
         require("error" not in result, f"Setup write failed: {result}")
         require("error" in request(edit), "Stale profile revision accepted")
         run(helper, "init")
         require(request({"operation": "read", "count": 5}) == result, "Reprovision reset local edits")
-        require(json.loads((root / "axes/X.json").read_text())["5"]["maxFeed"] == "120", "Axis save lost")
-        require(json.loads((root / "motors.json").read_text())["5"]["X"]["drive"] == "2", "Drive save lost")
-        require(json.loads((root / "mesa.json").read_text())["address"] == "192.0.2.7", "Mesa save lost")
+        require(request("read 5\n.\n") == result, "Native save lost on reconnect")
+        require(result["values"]["X.drive"] == "2" and result["values"]["mesa.address"] == "192.0.2.7",
+                "Native drive or controller mapping lost")
+        require(native_files().keys() == initial_files.keys(), "Parameter save created an intermediate file")
         require("MAX_VELOCITY = 2\n" in (root / "generated/axis-5.ini").read_text(), "INI not regenerated")
         require("stepgen.02.position-scale -320" in (root / "generated/axis-5.hal").read_text(), "HAL not regenerated")
-        for target in ("launcher.json", "mesa.json", "motors.json", "estop.json", "X.json", "Y.json", "Z.json", "B.json", "C.json"):
-            doc = request({"operation": "read_json", "target": target})
-            require(json.loads(doc["content"]) == json.loads((root / doc["label"]).read_text()), "PA read mismatch")
+        verify_custom_migration(result["revision"])
+        ini = root / "generated/axis-5.ini"
+        original_ini = ini.read_bytes()
+        ini.write_bytes(original_ini.replace(b"STEP_SCALE = -320\n", b"STEP_SCALE = -321\n"))
+        changed = native_files()
+        require("error" in request("read 5\n.\n"), "Unexpected changes to the native INI were accepted")
+        require("error" in request(f"save 5 {result['revision']}\nX.scale=310\n.\n"), "INI conflict ignored")
+        require(native_files() == changed, "Rejected edit replaced a manually changed INI")
+        ini.write_bytes(original_ini)
         require("error" in request({"operation": "read_json", "target": "../mesa.json"}), "Arbitrary path accepted")
         doc = request({"operation": "read_json", "target": "axes/X.json"})
         values = json.loads(doc["content"])
@@ -560,12 +631,14 @@ with socket.socket(socket.AF_UNIX) as connection:
         require("gpio.032" not in generated.read_text() and "net software-estop " in generated.read_text(),
                 "Disabled external input still participates in the stop circuit")
         verify_pa_editor(helper)
-        require(json.loads((root / "axes/X.json").read_text()) == values, "Editor discard lost saved values")
+        require(json.loads(request({"operation": "read_json", "target": "X.json"})["content"]) == values,
+                "Editor discard lost saved values")
+        require(request("read 5\n.\n")["values"]["X.maxFeed"] == "240", "PA and native views diverged")
         require(not launcher.exists(), "Setup activated a machine")
         # Exercise the installed writer and read-only preflight without loading a driver.
         doc = request({"operation": "read_json", "target": "launcher.json"})
         profile = json.loads(doc["content"])
-        runtime = root / "generated/runtime.json"
+        runtime = root / "generated/runtime.ini"
         def activate(mode, revision):
             profile["mode"] = mode
             return request({"operation": "save_json", "target": "launcher.json",
@@ -578,7 +651,9 @@ with socket.socket(socket.AF_UNIX) as connection:
         profile["verification"].update(safety_chain=True, switch_inputs=True, drive_wiring_and_scale=True)
         result = activate("jog", result["revision"])
         require("error" not in result, f"Jog configuration failed: {result}")
-        require(json.loads(runtime.read_text()) == {"ini": "axis-5.ini"}, "Unexpected runtime entry")
+        require(runtime.read_text() == "[RUNTIME]\nINI = axis-5.ini\n", "Unexpected runtime entry")
+        verify_custom_migration(result["revision"])
+        require(request("read 5\n.\n")["values"]["X.maxFeed"] == "240", "Jog cap replaced requested feed")
         require("motion.homing-inhibit true" in generated.read_text(), "Jog session allows homing")
         require("error" in activate("ready", result["revision"]), "Unreviewed homing accepted")
         profile["verification"].update(motor_mapping=True, motor_directions=True, homing_speeds=True)
@@ -597,6 +672,7 @@ with socket.socket(socket.AF_UNIX) as connection:
         profile["verification"] = dict.fromkeys(profile["verification"], False)
         require("error" not in activate("setup", result["revision"]), "Could not return to setup")
         require(not runtime.exists() and ".position-cmd" not in generated.read_text(), "Runtime retained")
+        require(native_files().keys() == initial_files.keys(), "Deactivation left unexpected profile files")
     finally:
         launcher.write_bytes(saved)
 
@@ -676,6 +752,36 @@ def verify_pa_configuration():
             rejected = subprocess.run([helper, "seed-axis", "axis-5.ini"], input=preset, text=True, capture_output=True)
             require(rejected.returncode != 0, "Seeding accepted a headerless profile")
             require(original.read_text() == preset, "Staging changed its source")
+            # Exercise the two fixed writer entry points using files only. No controller is started.
+            wiring = machine / "pa-ci.hal"
+            hal = "setp hm2_7i92.0.stepgen.02.position-scale [JOINT_0]STEP_SCALE\n"
+            previous = launcher.read_bytes()
+            with wiring.open("x") as stream:
+                stream.write(hal)
+            try:
+                preset += ("[HAL]\nHALFILE = pa-ci.hal\n[AXIS_X]\nMAX_VELOCITY = 2\n"
+                           "[JOINT_0]\nSTEP_SCALE = -160\nMAX_VELOCITY = 2\n")
+                original.write_text(preset)
+                launcher.write_text(json.dumps({"ini": str(original)}))
+                revision = hashlib.sha256(original.read_bytes()).hexdigest()
+                frame = f"save 5 {revision}\nX.maxFeed=240\nX.scale=320\n.\n"
+                run(helper, "validate-parameters", original.name, input=frame)
+                for invalid in (frame[:-2], frame.replace("save 5", "save 3")):
+                    refused = subprocess.run([helper, "commit-parameters", original.name],
+                                             input=invalid, text=True, capture_output=True)
+                    require(refused.returncode != 0, "Invalid maintenance request accepted")
+                require(original.read_text() == preset, "Validation or rejected requests changed the preset")
+                run(helper, "commit-parameters", original.name, input=frame)
+                saved = original.read_text()
+                require(saved.count("MAX_VELOCITY = 4\n") == 2 and "STEP_SCALE = -320\n" in saved,
+                        "Native writer lost the feed conversion or direction")
+                require(wiring.read_text() == hal, "Installed HAL wiring was replaced")
+                stale = subprocess.run([helper, "commit-parameters", original.name],
+                                       input=frame, text=True, capture_output=True)
+                require(stale.returncode != 0 and original.read_text() == saved, "Stale preset edit accepted")
+            finally:
+                wiring.unlink()
+                launcher.write_bytes(previous)
         finally:
             original.unlink()
         ini.unlink()
@@ -884,7 +990,8 @@ def main():
                            "--config", "/etc/betterlinuxcnc/launcher.json").stdout)
     require(setup["setup"] and setup["selected_axis_count"] == 3, "Missing startup settings")
     require(setup["configured_axis_count"] is None, "Offline settings incorrectly reported as commissioned")
-    for args in ([], ["--config", "/etc/betterlinuxcnc/startup-configuration/launcher.json"]):
+    for args in ([], ["--config", "/etc/betterlinuxcnc/startup-configuration/launcher.ini"],
+                 ["--config", "/etc/betterlinuxcnc/startup-configuration/launcher.json"]):
         result = run("runuser", "-u", "linuxcnc", "--", "betterlinuxcnc-launch", "--check", *args, cwd="/")
         require(json.loads(result.stdout) == setup, "Startup configuration entry points disagree")
     require(not Path("/etc/lightdm/lightdm.conf.d/90-betterlinuxcnc.conf").exists(), "Package activated display policy")
@@ -990,7 +1097,7 @@ def main():
         )
     verify_installed_backup(version, policies)
     verify_pa_configuration()
-    verify_startup_configuration()
+    verify_startup_configuration(source)
     ownership("/etc/betterlinuxcnc/cnc-admin-sudo", "root", "root", 0o440, directory=False)
     require("PASSWD: ALL" not in Path("/etc/betterlinuxcnc/cnc-admin-sudo").read_text(), "Package opened admin sudo")
     print("DEB metadata, Rust binaries, provisioning, data retention, PA configuration, SSH/sudo and private backup rotation passed")
