@@ -2,7 +2,7 @@
 
 ## Purpose and ownership
 
-Own the test-only application host, controlled vendor interface, service host, and interactive control widgets.
+Own the controlled vendor interface and test-only service host.
 
 ## Interfaces and feature placement
 

@@ -33,7 +33,7 @@ Application builds are coordinated by root `CMakeLists.txt`; the native LinuxCNC
 | Directory | Responsibility and reading entry point |
 | --- | --- |
 | `app/` | Product application composition; start with [app/AGENTS.md](app/AGENTS.md). |
-| `app/desktop/` | Qt Quick/QML frontend and PySide6 presentation adapters; [desktop guide](app/desktop/AGENTS.md). |
+| `app/desktop/` | Vue/TypeScript frontend and Electron desktop adapters; [desktop guide](app/desktop/AGENTS.md). |
 | `app/controller/` | Python machine-operation policy, Unix service, and isolated interpreter preview; [controller guide](app/controller/AGENTS.md). |
 | `app/launcher/` | Independent process and dedicated-session orchestration; [launcher guide](app/launcher/AGENTS.md). |
 | `app/platform/` | Independent Rust platform capabilities; [platform guide](app/platform/AGENTS.md). |
@@ -60,11 +60,31 @@ Generated outputs, caches, virtual environments, and ignored build directories a
 
 ## Architecture and ownership
 
+### Runtime responsibilities
+
+| Resident during machine operation | Loaded on demand | Independent maintenance |
+| --- | --- | --- |
+| LinuxCNC core | 3D models | Application updates |
+| HAL and motion | Toolpath interpretation for preview | Firmware updates |
+| Controller service | Axis parameter configuration | Local package builds |
+| Operator interface | Terminal | Development toolchain |
+| Launcher | Historical error queries | Account administration |
+| CAM communication when enabled | System information | Backup and recovery |
+
+- Start only the configured control stack for normal operation. Keep startup feedback available until the operator interface is visible. Retire the temporary status window after handoff and keep the dedicated session alive.
+- Load optional features when requested. Release their workers, sessions, and polling when the work ends.
+- Keep the error collector available independently of machine control. Start its private MySQL server only for pending events or a history query. Passive status checks must leave an idle database asleep. Shut it down gracefully after inactivity and preserve pending events across outages.
+- Run maintenance through its own authorized entry points and permissions. A listening socket or scheduled check does not authorize installation, recovery, machine commands, or motion.
+- Preserve the sole command writer, fresh status checks, jogging leases, interlocks, and explicit confirmations across all three groups.
+
+### Control path and ownership
+
 The production control path is:
 
 ```text
-QML presentation
-  -> PySide6 QObject adapter (app/desktop)
+Vue/TypeScript presentation
+  -> restricted Electron preload IPC
+  -> Electron main-process adapters (app/desktop/web/electron)
   -> public v2 Unix socket protocol
   -> Python service and Controller (app/controller)
   -> native LinuxCNC task, interpreter, motion, and HAL (src)
@@ -74,15 +94,15 @@ Launcher -> installed service/core/application CLIs and read-only readiness
 Desktop -> public updater/Mesa CLIs -> separate fixed maintenance services
 ```
 
-- `app/desktop/` is the official frontend: Qt 6.8+, Qt Quick/QML, PySide6, and Python 3.11+. C++17 is limited to its Qt Quick Test launcher. Do not restore the removed Web/Tauri or AXIS UI, or write visual changes into native Tcl/Python UI code.
-- QML owns presentation and emits actions. `bettercnc.desktop` exposes public presentation state/actions; `bettercnc.session` owns socket transport. The desktop must not import LinuxCNC, HAL, `gcode`, or controller internals, and must not create an HTTP/WebSocket control gateway.
+- `app/desktop/web/` is the official frontend: Vue, TypeScript, Vite, Tailwind CSS, shadcn-vue, and Electron. Python 3.11+ remains responsible for the independent controller, launcher, and headless session CLI. Do not restore the retired Tauri or AXIS UI or write visual changes into native Tcl/Python UI code.
+- Vue owns presentation and emits actions through the explicit preload bridge. Electron owns the desktop v2 socket transport; `bettercnc.session` remains a standard-library headless client. The desktop must not import LinuxCNC, HAL, `gcode`, or controller internals, and must not create an HTTP/WebSocket control gateway.
 - The Python Controller owns operation rules, validated machine-file writes, the application's sole command writer, and sole error-channel reader. Service transport calls public Controller/preview APIs; it does not duplicate their rules. Controller calls and status reads run serially on the service worker thread.
-- Native C owns real-time motion, HAL, and drivers; C++ owns task/interpreter functionality and native bindings. Native Python bindings bridge existing interfaces. Neither Python application code, Rust, QML, nor PySide6 runs the real-time servo loop.
+- Native C owns real-time motion, HAL, and drivers; C++ owns task/interpreter functionality and native bindings. Native Python bindings bridge existing interfaces. Neither Python application code, Rust, TypeScript, nor Electron runs the real-time servo loop.
 - `bettercnc_preview` interprets files using the real LinuxCNC `gcode` extension in a separate process. The UI renders bounded interpreted geometry and actual traces; illustrative fixtures must not masquerade as interpreter or machine feedback.
 - `app/launcher/` uses the Python standard library and installed public CLIs to own process/session startup and supervision. Desktop and service do not start each other or LinuxCNC. Readiness uses unattached public `machine.status`, without control ownership or jogging-lease renewal.
 - `app/platform/` groups independent Rust modules, not a shared privileged daemon. Each module retains its own manifest, public entry point, process lifecycle, and permission boundary. CAM receives files and submits explicit requests; machine interlocks and workflow state remain in the Controller. Uploads never implicitly start motion.
-- Rust public library entry points reside in `src/lib.rs`; private modules remain private. Python callers use package exports, not underscore-prefixed files. QML callers use `BetterCnc.<Capability>` exports declared in `qmldir`, never relative paths into private types.
-- `Ui` and `Catalog` are independent QML foundations. `Manual`, `Program`, and `Toolpath` depend only on those foundations and injected state. `Chrome` may additionally use public presentation state from Manual/Toolpath; workspace composition owns panel assembly. See the desktop guide for exact dependency rules.
+- Rust public library entry points reside in `src/lib.rs`; private modules remain private. Python callers use package exports, not underscore-prefixed files. Renderer callers use the declared desktop bridge; they never import Electron or Node implementation modules.
+- UI primitives and catalog metadata remain separate from feature state. Manual, program, toolpath, settings, and workspace features consume public snapshot/action contracts. The application root composes panels; Electron adapters own external effects. See the desktop guide for dependency rules.
 - External file, network, process, and platform effects belong to explicit adapters. No dependency cycles, reverse dependencies, production imports of test fixtures, or exposure of private internals solely for tests.
 - Preserve joint/axis, machine/work coordinates, commanded/actual positions, and angular/linear units. Distinguish accepted, sent, completed, and unknown command outcomes. Detect competing native writers through acknowledgement serials; never replay motion after reconnect. Disconnect cancels unsent work and stops that session's jogging without automatically aborting an already running program.
 - `tools/diagnostics/` retains v1 `health` compatibility only. Service reachability is not machine connectivity; offline coordinates are unknown. Software emergency stop does not replace physical safety circuits.
@@ -91,7 +111,7 @@ Desktop -> public updater/Mesa CLIs -> separate fixed maintenance services
 
 Use English for all new or changed explanatory comments and docstrings. In long source files, visibly bracket each substantial feature-owning class from its declaration (including decorators/attributes) through its end. In languages without classes, bracket the equivalent cohesive feature implementation when needed. Markers do not replace proper modules, functions, or interfaces, and must not hide unrelated responsibilities inside one block.
 
-Use valid comment syntax for the language, with an English feature/class name. For C, C++, Rust, JavaScript, and QML:
+Use valid comment syntax for the language, with an English feature/class name. For C, C++, Rust, JavaScript, and TypeScript:
 
 ```text
 //--------//
@@ -156,7 +176,7 @@ Modified Areas:
 
 Use the affected modules' public APIs and installed entry points for tests; never expand a private API just for tests. Verify dependency-rule changes with a temporary prohibited import, confirm rejection, remove it, and confirm valid imports pass in CI. Match verification to the change; documentation-only work needs link/consistency checks and `git diff --check`, not builds or machine restarts.
 
-QML changes require affected qmllint, UI/boundary checks, and actual target visual acceptance for interaction/layout claims. Python, Rust, native, packaging, and cross-process changes require their corresponding CI checks. Do not start simulators, real-time threads, or machines for automated regressions. Fixtures and substitute interfaces never establish physical acceptance. Report completed scope, actual checks, skipped/pending checks, and limitations in the conversation and PR, never as appended Markdown records.
+Frontend changes require TypeScript, UI/boundary, IPC, and packaging checks in CI, plus actual target visual acceptance for interaction/layout claims. Python, Rust, native, packaging, and cross-process changes require their corresponding CI checks. Do not start simulators, real-time threads, or machines for automated regressions. Fixtures and substitute interfaces never establish physical acceptance. Report completed scope, actual checks, skipped/pending checks, and limitations in the conversation and PR, never as appended Markdown records.
 
 ## CI/CD boundaries
 
@@ -167,13 +187,13 @@ ArcAmberCNC Module CI in `.github/workflows/ci.yml` covers pushes to `main`, `st
 `.github/workflows/release.yml` publishes only PRs merged into `main` with the `build-release` label. It checks the main push CI Gate for the same merge SHA and retrieves the unique DEB artifact through read-only APIs. Only the publishing job has `contents: write`. It neither checks out nor executes PR source. CI must package Mesa FPGA sources only from `vendor/cnc-mesa-fpga/` and integration files only from `vendor/cnc-mesa/` at the application merge commit. Before publishing, recheck the package version, architecture, SHA-256, source commit, and tag. Verify `mesa-release.json` against that version, tag, commit, and both archive hashes and sizes. Publish the actual DEB packages, `SHA256SUMS`, both Mesa archives, the original manifest, and `CNC_MESA_PAIR.json` in one official latest Release for updates. A source-only release must set `firmware.available=false` and must not enable flashing. Reject missing or mismatched assets. Retry from `main` with the same merged PR number after the corresponding CI succeeds. Do not publish without the label, passing CI, or package.
 
 - C: HAL abstraction, real-time motion control, and hardware drivers. C++: LinuxCNC task layer, G-code interpreter, and Python extensions. These form six independent build instances. Entry point: `.github/ci/native-check.sh`. CI-specific object targets reuse the native Makefile dependency graph; `.github/ci/native/Dockerfile` defines the Debian 13 amd64 uspace build environment. Keep compilation dependencies between modules; independent CI does not make them dependency-free libraries.
-- Python: independent controller service (3.11/3.13), preview adapter, and Qt UI backend. Each installs wheels generated from current source and runs its own tests through `.github/ci/python-check.sh`. The preview job requires Debian's real `gcode` extension and fails if absent. The native Python-extension job verifies extensions compiled from current source; do not confuse the two.
+- Python: independent controller service (3.11/3.13), preview adapter, and headless desktop session client. Each installs wheels generated from current source and runs its own tests through `.github/ci/python-check.sh`. The preview job requires Debian's real `gcode` extension and fails if absent. The native Python-extension job verifies extensions compiled from current source; do not confuse the two.
 - Python launcher orchestration (3.11/3.13) includes kiosk sessions and real staged-installation regression. Dedicated-appliance maintenance policy (3.11/3.13) is a separate job checking `tools/appliance` with Ruff, formatting, and public CLI tests under the same `CI Gate`.
-- QML: Qt desktop UI; runs QML UI, qmllint, module-boundary, and startup checks. `app/desktop/scripts/ci-check.sh --suite desktop|qml` provides split entry points; without arguments it still runs the full Qt checks.
+- TypeScript: Electron/Vue desktop; `app/desktop/scripts/ci-check.sh` runs boundary checks, TypeScript checks, protocol tests, Playwright UI checks, startup smoke checks, and bundle packaging in a disposable Debian 13 CI container.
 - HAL/INI/Tcl: machine configuration and module wiring. Statically check syntax, common HAL command arguments, local file references, and include cycles. Tcl checks only syntactic completeness and does not execute files. Historical diagnostics in `.github/ci/config-baseline.json` record each reason and file SHA-256; new diagnostics, changed historical files, or fixed-but-unremoved entries all fail.
-- Rust: v1 diagnostic tests in `tools/diagnostics`, CAM2 TCP/UDP, job, and jogging cross-process tests in `app/platform/cam-link`, Release validation and install gates in `app/platform/updater`, and paired-manifest checks and flash-rejection tests in `app/platform/mesa-update`. All run fmt, check, clippy with pinned toolchains and lockfiles. Web/Tauri builds, browser tests, and machine deployment jobs were removed.
+- Rust: v1 diagnostic tests in `tools/diagnostics`, CAM2 TCP/UDP, job, and jogging cross-process tests in `app/platform/cam-link`, Release validation and install gates in `app/platform/updater`, and paired-manifest checks and flash-rejection tests in `app/platform/mesa-update`. All run fmt, check, clippy with pinned toolchains and lockfiles. The retired Tauri desktop is not a Rust build target; browser checks belong to the Electron/Vue job. CI does not deploy to the machine.
 - Debian: root CMake builds four real Rust binaries for CAM, application updating, Mesa checks, and the Mesa flashing gate in a Debian 13 amd64 container and generates the complete DEB. Real first/repeated installation checks accounts, directory permissions, passwords, and data retention, then explicitly verifies effective SSH/sudo restrictions and private backup rotation inside the container. Prevent dependency installation from starting services; do not run the machine, display sessions, or an SSH daemon. Upload a DEB artifact named by commit SHA after success.
 
-CI does not start LinuxCNC, HAL real-time threads, simulators, or hardware. Native HAL/motion/driver checks focus on compilation, linking, and exported symbols; task checks cover builds and dynamic dependencies; the interpreter runs only independent file-interpretation regression. Static configuration checks cannot verify actual pin existence, signal types, single writers, timing, or machine parameters. Native builds upload logs only, not LinuxCNC core `.deb` releases. Qt CI only builds/tests and retains diagnostics; it does not package releases or install on the target. Successful builds do not establish machine control or target graphical acceptance.
+CI does not start LinuxCNC, HAL real-time threads, simulators, or hardware. Native HAL/motion/driver checks focus on compilation, linking, and exported symbols; task checks cover builds and dynamic dependencies; the interpreter runs only independent file-interpretation regression. Static configuration checks cannot verify actual pin existence, signal types, single writers, timing, or machine parameters. Native builds upload logs only, not LinuxCNC core `.deb` releases. Desktop CI builds/tests the Electron bundle and retains diagnostics; the separate DEB job owns the application package, and neither installs on the target. Successful builds do not establish machine control or target graphical acceptance.
 
-The Qt job invokes `app/desktop/scripts/ci-check.sh` in an independent Debian 13 container. Python wheel build/install steps only verify installability of current source; dependency installation happens only in CI. Rust jobs independently verify communication libraries without Node, WebKitGTK, or Tauri. Launcher staged-installation regression independently checks application version, architecture, dependencies, and layout. The official DEB job additionally performs real installation acceptance. Build workflows hold no publishing write permission. Release workflows publish only artifacts accepted for the same commit. Neither workflow deploys to the machine.
+The desktop job invokes `app/desktop/scripts/ci-check.sh` in an independent Debian 13 container. Python wheel build/install steps only verify installability of current source; dependency installation happens only in CI. Rust jobs independently verify communication libraries without Node, WebKitGTK, or Tauri. Launcher staged-installation regression independently checks application version, architecture, dependencies, and layout. The official DEB job additionally performs real installation acceptance. Build workflows hold no publishing write permission. Release workflows publish only artifacts accepted for the same commit. Neither workflow deploys to the machine.

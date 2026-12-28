@@ -1,10 +1,8 @@
 # Tauri local control architecture record
 
-2026-10-08: this is a historical architecture record. Web/Tauri and deployment scripts were removed; v1 diagnostics moved to `tools/diagnostics/`. The official UI is `app/desktop/`, using PySide6/Python v2 sockets with the existing controller. See [local control protocol](local-control-protocol.md) and [Qt migration notes](qt-qml-migration.md). Tauri/Web directories, CI, and design conventions below are not current entry points.
+This document records the retired Tauri implementation. The current desktop is Vue/TypeScript with Electron under `app/desktop/web/`; use the [desktop requirements](../app/desktop/AGENTS.md) and [local control protocol](local-control-protocol.md). Tauri paths and design conventions below are historical, not current entry points.
 
 Original decision: 2026-09-22. It specified Tauri-only product operation on Debian 13 / Intel integrated graphics.
-
-On 2026-10-02, the user decided to migrate to native Qt Quick/QML, adding official desktop entry `qt/`. See [Qt migration notes](qt-qml-migration.md) for current decisions/checks. `frontend/` remained for migration comparison/Web preview, retaining Tauri/Rust and diagnostics tests. This document records existing implementation/prior plans without requiring Qt to use Vue, Tauri IPC, or Rust. Future Qt would use an independent C++ adapter to the existing Unix socket/Python boundary; at that stage it was presentation-only without machine integration.
 
 The Tauri desktop environment and local Python diagnostics service had been established, with `health` through Rust/Unix sockets. The UI distinguished reachable service from unconnected machine. Only that diagnostic chain was implemented; motion, state Channels, persistent sessions, control ownership, and failure-stop policy below remained future requirements. Diagnostics used short connections; the service started explicitly without automatically starting LinuxCNC. See [Python service instructions](../app/controller/README.md).
 
@@ -25,7 +23,7 @@ Python controller service
 LinuxCNC control core, real-time motion, and HAL
 ```
 
-The prohibition on HTTP/WebSocket control services and browser device adapters continues through Qt migration; FastAPI/OpenAPI are unnecessary. Browsers serve UI previews, design material, and presentation tests only; Vite development serving is not a machine interface. Tauri/Rust/Channel responsibilities below describe the retained Tauri path only; command lifecycle, single writer, and fresh-state constraints also apply to future Qt integration.
+The prohibition on HTTP/WebSocket control services and browser device adapters applies to the current desktop; FastAPI/OpenAPI are unnecessary. Browsers serve UI previews, design material, and presentation tests only; Vite development serving is not a machine interface. Tauri/Rust/Channel responsibilities below describe the retained Tauri path only; command lifecycle, single writer, and fresh-state constraints also apply to desktop integration.
 
 ## Layer responsibilities
 

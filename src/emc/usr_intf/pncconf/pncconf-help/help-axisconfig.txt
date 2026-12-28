@@ -20,9 +20,7 @@ on a typical lathe:
     when the TOOL moves right, away from the chuck
     that is the positive Z direction
     when the TOOL moves toward the operator
-    that is the positive X direction. Some lathes have X 
-    opposite (eg tool on back side), that will work fine but 
-    AXIS graphical display can not be made to reflect this. 
+    that is the positive X direction. Some lathes use the opposite X direction when the tool is on the back side.
 
 When using homing and / or limit switches
 LinuxCNC expects the HAL signals to be true when 

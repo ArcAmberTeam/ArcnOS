@@ -61,11 +61,9 @@ usr/bin/z_level_compensation
 usr/bin/monitor-xhc-hb04
 usr/bin/motion-logger
 usr/bin/moveoff_gui
-usr/bin/ngcgui
 usr/bin/panelui
 usr/bin/pi500_vfd
 usr/bin/pmx485
-usr/bin/pmx485-test
 usr/bin/pncconf
 usr/bin/puma560gui
 usr/bin/pumagui
@@ -73,11 +71,6 @@ usr/bin/pyngcgui
 usr/bin/pyui
 usr/bin/pyvcp
 usr/bin/pyvcp_demo
-usr/bin/qtplasmac-cfg2prefs
-usr/bin/qtplasmac-materials
-usr/bin/qtplasmac-plasmac2qt
-usr/bin/qtplasmac_gcode
-usr/bin/qtvcp
 usr/bin/rotarydelta
 usr/bin/rs274
 usr/bin/rtapi_app
@@ -85,7 +78,6 @@ usr/bin/scaragui
 usr/bin/schedrmt
 usr/bin/scorbot-er-3
 usr/bin/sendkeys
-usr/bin/setup_designer
 usr/bin/shuttle
 usr/bin/sim-torch
 usr/bin/sim_pin
@@ -143,7 +135,6 @@ usr/share/linuxcnc/touchy.glade
 
 usr/share/locale
 
-usr/share/qtvcp
 
 
 debian/linuxcnc-uspace.metainfo.xml usr/share/metainfo

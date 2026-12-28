@@ -13,7 +13,7 @@ pub(super) mod enrollment;
 
 const POLICY: &str = "/etc/betterlinuxcnc/cnc-admin-sudo";
 const INCLUDE: &str = "/etc/sudoers.d/betterlinuxcnc-cnc-admin";
-const SETUP: &str = "/etc/betterlinuxcnc/startup-configuration/launcher.json";
+const SETUP: &str = "/etc/betterlinuxcnc/startup-configuration/launcher.ini";
 const SAVED_EXPIRY: &str = "/var/lib/betterlinuxcnc/cnc-admin-suspended-expiry";
 const CLOSED: &str = "# Managed cnc_admin sudo authorization; closed.\n";
 const OPEN: &str = "Defaults:cnc_admin timestamp_timeout=0\ncnc_admin ALL=(ALL:ALL) PASSWD: ALL\n";

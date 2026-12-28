@@ -1,6 +1,6 @@
 # Rust Release update service
 
-Follow root `AGENT.md`. `src/lib.rs::run` and the `betterlinuxcnc-updater` CLI are public entry points; internals are private. The module does not depend on CAM, Qt, Python application implementation, HAL, or LinuxCNC extensions.
+Follow root `AGENT.md`. `src/lib.rs::run` and the `betterlinuxcnc-updater` CLI are public entry points; internals are private. The module does not depend on CAM, the frontend, Python application implementation, HAL, or LinuxCNC extensions.
 
 - Ordinary `linuxcnc` has no sudo/root privileges. The GUI may query, download, and trigger fixed `betterlinuxcnc-system-update.service`; installation accepts no package path, URL, version, socket, or APT options. polkit permits linuxcnc only to start this unit and independent `betterlinuxcnc-mesa-flash.service`, without other systemd management or pkexec privileges.
 - Only the system unit invokes root broker `apply-system`. It independently queries the official latest Release of fixed ArcAmberTeam/ArcAmberCNC, downloads again, and verifies SHA-256, Debian package name/version/architecture, and anti-rollback. Never install from user cache/manifests. External commands use fixed absolute paths and sanitized environments; networking disables environment proxies.

@@ -55,7 +55,7 @@ class HAL:
         print(_("# If you make changes to this file, they will be"), file=file)
         print(_("# overwritten when you run PNCconf again"), file=file)
         print(file=file)
-        if self.d.pyvcp and not self.d.frontend == _PD._AXIS and not self.d.frontend == _PD._QTPLASMAC:
+        if self.d.pyvcp:
             size = pos = geo = ""
             if self.d.pyvcpposition or self.d.pyvcpsize:
                 if self.d.pyvcpposition:
@@ -78,11 +78,7 @@ class HAL:
             else: theme = " -t "+theme
             print("loadusr -Wn gladevcp gladevcp -c gladevcp%s%s%s -H gvcp_call_list.hal gvcp-panel.ui"%(theme,fmax,geo), file=file)
         print("loadrt [KINS]KINEMATICS", file=file)
-        # qtplasmac requires 3 spindles
-        if self.d.frontend == _PD._QTPLASMAC:
-            print("loadrt [EMCMOT]EMCMOT servo_period_nsec=[EMCMOT]SERVO_PERIOD num_joints=[KINS]JOINTS num_spindles=[TRAJ]SPINDLES", file=file)
-        else:
-            print("loadrt [EMCMOT]EMCMOT servo_period_nsec=[EMCMOT]SERVO_PERIOD num_joints=[KINS]JOINTS", file=file)
+        print("loadrt [EMCMOT]EMCMOT servo_period_nsec=[EMCMOT]SERVO_PERIOD num_joints=[KINS]JOINTS", file=file)
         # pre process mesa commands
         mesa_load_cmnd,mesa_read_cmnd,mesa_write_cmnd = self.a.hostmot2_command_string(substitution = self.d.useinisubstitution)
         if self.d.number_pports:
@@ -250,9 +246,6 @@ class HAL:
         if temp:
             print("loadrt mux16 names=%s"% (self.d.mux16names), file=file)
 
-        # qtplasmac requires plasmac.comp
-        if self.d.frontend == _PD._QTPLASMAC:
-            print("loadrt plasmac", file=file)
 
         # load user custom components
         for i in self.d.loadcompbase:
@@ -333,9 +326,6 @@ class HAL:
                 print(i +" servo-thread", file=file)
         if not at_speed and self.d.suseatspeed:
             print("addf near.0                   servo-thread", file=file)
-        # qtplasmac addf
-        if self.d.frontend == _PD._QTPLASMAC:
-            print("addf plasmac                  servo-thread", file=file)
         # print(parport write commands)
         if self.d.number_pports:
             for i in pport_write_cmnd:
@@ -363,11 +353,6 @@ class HAL:
             print(file=file)
             print("net x-enable                                 => " + steppinname +".enable", file=file)
 
-        # do the qtplasmac connections and preferences file
-        if self.d.frontend == _PD._QTPLASMAC:
-            self.qtplasmac_connections(file, base)
-            prefsfile = os.path.join(base, self.d.machinename + ".prefs")
-            self.qtplasmac_prefs(prefsfile)
 
         print(file=file)
         self.connect_output(file)
@@ -428,63 +413,59 @@ class HAL:
                 coords.append('a2')
                 self.connect_joint(file, jnum, 'a2')
 
-        # qtplasmac doesn't require these:
-        if self.d.frontend != _PD._QTPLASMAC:
-            # usually add Spindle ##################
-            if self.d.include_spindle:
-                self.connect_joint(file, 0, 's') # 9 for [SPINDLE_9]
+        if self.d.include_spindle:
+            self.connect_joint(file, 0, 's') # 9 for [SPINDLE_9]
 
-            print(file=file)
-            print("#******************************", file=file)
-            print(_("# connect miscellaneous signals"), file=file)
-            print("#******************************", file=file)
-            print(file=file)
-            print(_("#  ---HALUI signals---"), file=file)
-            print(file=file)
+        print(file=file)
+        print("#******************************", file=file)
+        print(_("# connect miscellaneous signals"), file=file)
+        print("#******************************", file=file)
+        print(file=file)
+        print(_("#  ---HALUI signals---"), file=file)
+        print(file=file)
 
-            for axletter in coords:
-                if len(axletter) == 1:
-                    # support for KINEMATICS_IDENTITY kins only
-                    # Assumption: gui uses halui teleop jogging for KINEMATICS_IDENTITY configs
-                    #             (axis gui does this for joints_axes)
-                    print("net axis-select-%s  halui.axis.%s.select"% (axletter,axletter), file=file)
-                    print("net jog-%s-pos      halui.axis.%s.plus"% (axletter,axletter), file=file)
-                    print("net jog-%s-neg      halui.axis.%s.minus"% (axletter,axletter), file=file)
-                    print("net jog-%s-analog   halui.axis.%s.analog"% (axletter,axletter), file=file)
-                    # joints only items (no corresponding axis item):
-                    print("net %s-is-homed     halui.joint.%d.is-homed"% (axletter,coords.index(axletter)), file=file)
-                else:
-                    print("net %s-is-homed    halui.joint.%d.is-homed"% (axletter,coords.index(axletter)), file=file)
+        for axletter in coords:
+            if len(axletter) == 1:
+                # support for KINEMATICS_IDENTITY kins only
+                # Assumption: gui uses halui teleop jogging for KINEMATICS_IDENTITY configs
+                print("net axis-select-%s  halui.axis.%s.select"% (axletter,axletter), file=file)
+                print("net jog-%s-pos      halui.axis.%s.plus"% (axletter,axletter), file=file)
+                print("net jog-%s-neg      halui.axis.%s.minus"% (axletter,axletter), file=file)
+                print("net jog-%s-analog   halui.axis.%s.analog"% (axletter,axletter), file=file)
+                # joints only items (no corresponding axis item):
+                print("net %s-is-homed     halui.joint.%d.is-homed"% (axletter,coords.index(axletter)), file=file)
+            else:
+                print("net %s-is-homed    halui.joint.%d.is-homed"% (axletter,coords.index(axletter)), file=file)
 
-            print("net jog-selected-pos      halui.axis.selected.plus", file=file)
-            print("net jog-selected-neg      halui.axis.selected.minus", file=file)
-            print("net spindle-manual-cw     halui.spindle.0.forward", file=file)
-            print("net spindle-manual-ccw    halui.spindle.0.reverse", file=file)
-            print("net spindle-manual-stop   halui.spindle.0.stop", file=file)
-            print("net machine-is-on         halui.machine.is-on", file=file)
-            print("net jog-speed             halui.axis.jog-speed", file=file)
-            print("net MDI-mode              halui.mode.is-mdi", file=file)
-            if not self.d.frontend == _PD._TOUCHY and cstart == True:
-                print("net cycle-start           halui.program.run", file=file)
-            if sstep == True:
-                print("net single-step           halui.program.step", file=file)
-            if abort == True:
-                print("net abort                 halui.abort", file=file)
+        print("net jog-selected-pos      halui.axis.selected.plus", file=file)
+        print("net jog-selected-neg      halui.axis.selected.minus", file=file)
+        print("net spindle-manual-cw     halui.spindle.0.forward", file=file)
+        print("net spindle-manual-ccw    halui.spindle.0.reverse", file=file)
+        print("net spindle-manual-stop   halui.spindle.0.stop", file=file)
+        print("net machine-is-on         halui.machine.is-on", file=file)
+        print("net jog-speed             halui.axis.jog-speed", file=file)
+        print("net MDI-mode              halui.mode.is-mdi", file=file)
+        if not self.d.frontend == _PD._TOUCHY and cstart == True:
+            print("net cycle-start           halui.program.run", file=file)
+        if sstep == True:
+            print("net single-step           halui.program.step", file=file)
+        if abort == True:
+            print("net abort                 halui.abort", file=file)
+        print(file=file)
+        if pump:
+            print(_("#  ---charge pump signals---"), file=file)
+            print("net estop-out       =>  charge-pump.enable", file=file)
+            print("net charge-pump     <=  charge-pump.out", file=file)
             print(file=file)
-            if pump:
-                print(_("#  ---charge pump signals---"), file=file)
-                print("net estop-out       =>  charge-pump.enable", file=file)
-                print("net charge-pump     <=  charge-pump.out", file=file)
-                print(file=file)
-            print(_("#  ---coolant signals---"), file=file)
-            print(file=file)
-            print("net coolant-mist      <=  iocontrol.0.coolant-mist", file=file)
-            print("net coolant-flood     <=  iocontrol.0.coolant-flood", file=file)
-            print(file=file)
-            print(_("#  ---probe signal---"), file=file)
-            print(file=file)
-            print("net probe-in     =>  motion.probe-input", file=file)
-            print(file=file)
+        print(_("#  ---coolant signals---"), file=file)
+        print(file=file)
+        print("net coolant-mist      <=  iocontrol.0.coolant-mist", file=file)
+        print("net coolant-flood     <=  iocontrol.0.coolant-flood", file=file)
+        print(file=file)
+        print(_("#  ---probe signal---"), file=file)
+        print(file=file)
+        print("net probe-in     =>  motion.probe-input", file=file)
+        print(file=file)
         if self.d.externaljog:
             print(_("# ---jog button signals---"), file=file)
             print(file=file)
@@ -751,8 +732,6 @@ class HAL:
             dout = "dout-%02d" % i
             if self.a.findsignal(dout):
                 comment = ""
-                if self.d.frontend == _PD._QTPLASMAC and dout in ['dout-01','dout-02','dout-03']:
-                    comment = "#qtplasmac uses digital output %s:\n#" % dout
                 print("%snet %s     <=  motion.digital-out-%02d" % (comment, dout, i), file=file)
         for i in range(4):
             din = "din-%02d" % i
@@ -776,83 +755,65 @@ class HAL:
         else:
             print("net estop-out     =>  iocontrol.0.emc-enable-in", file=file)
         print(file=file)
-        # qtplasmac doesn't require these:
-        if self.d.frontend != _PD._QTPLASMAC:
-            if self.d.toolchangeprompt:
-                print(_("#  ---manual tool change signals---"), file=file)
+        if self.d.toolchangeprompt:
+            print(_("#  ---manual tool change signals---"), file=file)
+            print(file=file)
+            print("net tool-change-request    <= iocontrol.0.tool-change", file=file)
+            print("net tool-change-confirmed  => iocontrol.0.tool-changed", file=file)
+            print("net tool-number            <= iocontrol.0.tool-prep-number", file=file)
+            print(file=file)
+
+            if not self.d.frontend in (_PD._GMOCCAPY,):
+                print(_("#  ---Use external manual tool change dialog---"), file=file)
                 print(file=file)
-                print("net tool-change-request    <= iocontrol.0.tool-change", file=file)
-                print("net tool-change-confirmed  => iocontrol.0.tool-changed", file=file)
-                print("net tool-number            <= iocontrol.0.tool-prep-number", file=file)
-                print(file=file)
-
-                if not self.d.frontend in (_PD._QTDRAGON,_PD._GMOCCAPY):
-                    print(_("#  ---Use external manual tool change dialog---"), file=file)
-                    print(file=file)
-                    print("loadusr -W hal_manualtoolchange", file=file)
-                    print("net tool-change-request    =>  hal_manualtoolchange.change", file=file)
-                    print("net tool-change-confirmed  <=  hal_manualtoolchange.changed", file=file)
-                    print("net tool-number            =>  hal_manualtoolchange.number", file=file)
-                    print(file=file)
-
-                if self.d.frontend == _PD._GMOCCAPY:
-                    print(_("#  ---signals to show tool offset in the GUI---"), file=file)
-                    print(file=file)
-                    print("net tooloffset-x  <=  motion.tooloffset.x", file=file)
-                    print("net tooloffset-z  <=  motion.tooloffset.z", file=file)
-                    print(file=file)
-                    gm = os.path.join(base, "gmoccapy_postgui.hal")
-                    f1 = open(gm, "w")
-                    print(_("# Generated by PNCconf at %s") % time.asctime(), file=f1)
-                    print(_("# Using LinuxCNC version:  %s") % self.d.linuxcnc_version, file=f1)
-                    print(_("# If you make changes to this file, they will be"), file=f1)
-                    print(_("# overwritten when you run PNCconf again"), file=f1)
-                    print(file=f1)
-                    print(_("#  ---manual tool change signals to gmoccapy's dialog---"), file=f1)
-                    print(file=f1)
-                    print("net tool-change-request    => gmoccapy.toolchange-change", file=f1)
-                    print("net tool-change-confirmed  <= gmoccapy.toolchange-changed", file=f1)
-                    print("net tool-number            => gmoccapy.toolchange-number", file=f1)
-                    print(file=f1)
-                    print(_("#  ---signals to show tool offset in the GUI---"), file=f1)
-                    print(file=f1)
-                    print("net tooloffset-x  => gmoccapy.tooloffset-x", file=f1)
-                    print("net tooloffset-z  => gmoccapy.tooloffset-z", file=f1)
-                    print(file=f1)
-                    print(_("#  ---spindle-at-speed indicator---"), file=f1)
-                    print(file=f1)
-                    print(_("net spindle-at-speed => gmoccapy.spindle_at_speed_led"), file=f1)
-                    f1.close()
-                elif self.d.frontend == _PD._QTDRAGON:
-                    qt = os.path.join(base, "qtvcp_postgui.hal")
-                    if not os.path.exists(qt):
-                        f1 = open(qt, "w")
-                        print(_("#  ---manual tool change signals to qtdragon's dialog---"), file=f1)
-                        print(file=f1)
-                        print("net tool-change-request    => hal_manualtoolchange.change", file=f1)
-                        print("net tool-change-confirmed  <= hal_manualtoolchange.changed", file=f1)
-                        print("net tool-number            => hal_manualtoolchange.number", file=f1)
-                        f1.close()
-
-                print(_("#  ---ignore tool prepare requests---"), file=file)
-                print("net tool-prepare-loopback   iocontrol.0.tool-prepare      =>  iocontrol.0.tool-prepared", file=file)
+                print("loadusr -W hal_manualtoolchange", file=file)
+                print("net tool-change-request    =>  hal_manualtoolchange.change", file=file)
+                print("net tool-change-confirmed  <=  hal_manualtoolchange.changed", file=file)
+                print("net tool-number            =>  hal_manualtoolchange.number", file=file)
                 print(file=file)
 
-            else:
-                print(_("#  ---toolchange signals for custom tool changer---"), file=file)
+            if self.d.frontend == _PD._GMOCCAPY:
+                print(_("#  ---signals to show tool offset in the GUI---"), file=file)
                 print(file=file)
-                print("net tool-number             <=  iocontrol.0.tool-prep-number", file=file)
-                print("net tool-change-request     <=  iocontrol.0.tool-change", file=file)
-                print("net tool-change-confirmed   =>  iocontrol.0.tool-changed", file=file)
-                print("net tool-prepare-request    <=  iocontrol.0.tool-prepare", file=file)
-                print("net tool-prepare-confirmed  =>  iocontrol.0.tool-prepared", file=file)
+                print("net tooloffset-x  <=  motion.tooloffset.x", file=file)
+                print("net tooloffset-z  <=  motion.tooloffset.z", file=file)
                 print(file=file)
+                gm = os.path.join(base, "gmoccapy_postgui.hal")
+                f1 = open(gm, "w")
+                print(_("# Generated by PNCconf at %s") % time.asctime(), file=f1)
+                print(_("# Using LinuxCNC version:  %s") % self.d.linuxcnc_version, file=f1)
+                print(_("# If you make changes to this file, they will be"), file=f1)
+                print(_("# overwritten when you run PNCconf again"), file=f1)
+                print(file=f1)
+                print(_("#  ---manual tool change signals to gmoccapy's dialog---"), file=f1)
+                print(file=f1)
+                print("net tool-change-request    => gmoccapy.toolchange-change", file=f1)
+                print("net tool-change-confirmed  <= gmoccapy.toolchange-changed", file=f1)
+                print("net tool-number            => gmoccapy.toolchange-number", file=f1)
+                print(file=f1)
+                print(_("#  ---signals to show tool offset in the GUI---"), file=f1)
+                print(file=f1)
+                print("net tooloffset-x  => gmoccapy.tooloffset-x", file=f1)
+                print("net tooloffset-z  => gmoccapy.tooloffset-z", file=f1)
+                print(file=f1)
+                print(_("#  ---spindle-at-speed indicator---"), file=f1)
+                print(file=f1)
+                print(_("net spindle-at-speed => gmoccapy.spindle_at_speed_led"), file=f1)
+                f1.close()
 
-        # qtplasmac tool change passthrough
+            print(_("#  ---ignore tool prepare requests---"), file=file)
+            print("net tool-prepare-loopback   iocontrol.0.tool-prepare      =>  iocontrol.0.tool-prepared", file=file)
+            print(file=file)
+
         else:
-            print(_("\n# ---QTPLASMAC TOOLCHANGE PASSTHROUGH---"), file=file)
-            print("net tool:change iocontrol.0.tool-change  => iocontrol.0.tool-changed", file=file)
-            print("net tool:prep   iocontrol.0.tool-prepare => iocontrol.0.tool-prepared", file=file)
+            print(_("#  ---toolchange signals for custom tool changer---"), file=file)
+            print(file=file)
+            print("net tool-number             <=  iocontrol.0.tool-prep-number", file=file)
+            print("net tool-change-request     <=  iocontrol.0.tool-change", file=file)
+            print("net tool-change-confirmed   =>  iocontrol.0.tool-changed", file=file)
+            print("net tool-prepare-request    <=  iocontrol.0.tool-prepare", file=file)
+            print("net tool-prepare-confirmed  =>  iocontrol.0.tool-prepared", file=file)
+            print(file=file)
         if self.d.classicladder:
             print(file=file)
             if self.d.modbus:
@@ -861,7 +822,7 @@ class HAL:
                 print("loadusr classicladder --modmaster custom.clp", file=file)
                 print(file=file)
             else:
-                print(_("# Load Classicladder without GUI (can reload LADDER GUI in AXIS GUI"), file=file)
+                print(_("# Load ClassicLadder without its graphical editor"), file=file)
                 print(file=file)
                 print("loadusr classicladder --nogui custom.clp", file=file)
                 print(file=file)
@@ -877,7 +838,7 @@ class HAL:
 
         gvcp_options_filename = os.path.join(base, "gvcp_options.hal")
         gvcp_call_filename  = os.path.join(base, "gvcp_call_list.hal")
-        if self.d.gladevcp and self.d.frontend != _PD._QTPLASMAC:
+        if self.d.gladevcp:
                 # write the call_list
                 # the call_list allows multiple hal files to be loaded post gladevcp
                 # this simplifies the problem of overwriting the users custom HAL code
@@ -937,7 +898,7 @@ class HAL:
             if os.path.exists(gvcp_call_filename):
                 os.remove(gvcp_call_filename)
 
-        if self.d.pyvcp and self.d.frontend != _PD._QTPLASMAC:
+        if self.d.pyvcp:
             vcp = os.path.join(base, "pyvcp-panel.xml")
             if not os.path.exists(vcp):
                 f1 = open(vcp, "w")
@@ -950,7 +911,7 @@ class HAL:
 
         # If the user asked for pyvcp sample panel add the HAL commands too
         pyfilename = os.path.join(base, "pyvcp_options.hal")
-        if self.d.pyvcp and self.d.pyvcphaltype == 1 and self.d.pyvcpconnect and self.d.frontend != _PD._QTPLASMAC: # spindle speed display
+        if self.d.pyvcp and self.d.pyvcphaltype == 1 and self.d.pyvcpconnect: # spindle speed display
             f1 = open(pyfilename, "w")
             print(_("# _DO NOT_ include your HAL commands here."), file=f1)
             print(_("# Put custom HAL commands in custom_postgui.hal"), file=f1)
@@ -971,10 +932,7 @@ class HAL:
                 os.remove(pyfilename)
 
         # pncconf adds a custom.hal and custom_postgui.hal file if one is not present
-        if self.d.frontend != _PD._QTPLASMAC:
-            customfiles = "custom","custom_postgui","shutdown","custom_gvcp"
-        else:
-            customfiles = "custom","custom_postgui","shutdown"
+        customfiles = "custom","custom_postgui","shutdown","custom_gvcp"
         for i in customfiles:
             custom = os.path.join(base, i+".hal")
             if not os.path.exists(custom):
@@ -1034,7 +992,7 @@ class HAL:
                   #print("%s" % filename)
                 else:
                      print("Master or temp ladder files missing from configurable_options dir")
-        if self.d.pyvcp and not self.d.pyvcpexist and self.d.frontend != _PD._QTPLASMAC:
+        if self.d.pyvcp and (not self.d.pyvcpexist):
            panelname = os.path.join(_PD.DISTDIR, "configurable_options/pyvcp/%s" % self.d.pyvcpname)
            originalname = os.path.expanduser("~/linuxcnc/configs/%s/pyvcp-panel.xml" % self.d.machinename)
            if os.path.exists(panelname):
@@ -1090,9 +1048,8 @@ class HAL:
         print(file=file)
         if  self.d.units == _PD._IMPERIAL: unit = "an imperial"
         else: unit = "a metric"
-        if self.d.frontend == _PD._AXIS: display = "AXIS"
-        elif self.d.frontend == _PD._TKLINUXCNC: display = "Tklinuxcnc"
-        elif self.d.frontend == _PD._GMOCCAPY: display = "TOUCHY"
+        if self.d.frontend == _PD._TKLINUXCNC: display = "Tklinuxcnc"
+        elif self.d.frontend == _PD._GMOCCAPY: display = "Gmoccapy"
         elif self.d.frontend == _PD._TOUCHY: display = "TOUCHY"
         else: display = "an unknown"
         if self.d.axes == 0:machinetype ="XYZ"
@@ -1701,8 +1658,6 @@ class HAL:
                             print("setp %s true"% (temp), file=file)
                         else:
                             comment = ""
-                            if self.d.frontend == _PD._QTPLASMAC and p in ['dout-01','dout-02','dout-03']:
-                                comment = "#qtplasmac uses digital output %s:\n#" % p
                             print("%snet %s  =>     %s"% (comment,p,temp), file=file)
                     if i: # invert pin
                         if t in (_PD.SSR0,_PD.OUTM0):
@@ -1834,164 +1789,7 @@ class HAL:
                 if not p == "unused-output":
                     write_pins(pname,p,i,_PD.GPIOO,None,None,None,None,None)
 
-    # qtplasmac hal connections
-    def qtplasmac_connections(self, file, base):
-        print(_("\n# ---PLASMA INPUT DEBOUNCE---"), file=file)
-        print(_("#values for these are in custom.hal"), file=file)
-        print("loadrt dbounce names=db_breakaway,db_float,db_ohmic,db_arc-ok", file=file)
-        print("addf db_float     servo-thread", file=file)
-        print("addf db_ohmic     servo-thread", file=file)
-        print("addf db_breakaway servo-thread", file=file)
-        print("addf db_arc-ok    servo-thread", file=file)
-        print(_("\n# ---JOINT ASSOCIATED WITH THE Z AXIS---"), file=file)
-        jnum = 0
-        tandemjoint = self.a.tandem_check('x')
-        if tandemjoint:
-            jnum += 1
-        jnum += 1
-        tandemjoint = self.a.tandem_check('y')
-        if tandemjoint:
-            jnum += 1
-        jnum += 1
-        print("net plasmac:axis-position joint.{:d}.pos-fb => plasmac.axis-z-position".format(jnum), file=file)
-        print(_("\n# ---PLASMA INPUTS---"), file=file)
-        print(_("# ---all modes---"), file=file)
-        print("net plasmac:float-switch     => db_float.in", file=file)
-        print("net plasmac:breakaway        => db_breakaway.in", file=file)
-        print("net plasmac:ohmic-probe      => db_ohmic.in", file=file)
-        print("net plasmac:ohmic-sense-in   => plasmac.ohmic-sense-in", file=file)
-        print(_("# ---modes 0 & 1"), file=file)
-        print("net plasmac:arc-voltage-in   => plasmac.arc-voltage-in", file=file)
-        print(_("# ---modes 1 & 2"), file=file)
-        print("net plasmac:arc-ok-in        => db_arc-ok.in", file=file)
-        print(_("# ---mode 2"), file=file)
-        print("net plasmac:move-up          <= plasmac.move-up", file=file)
-        print("net plasmac:move-down        <= plasmac.move-down", file=file)
-        print(_("\n# ---PLASMA OUTPUTS---"), file=file)
-        print(_("# ---all modes---"), file=file)
-        print("net plasmac:ohmic-enable     <= plasmac.ohmic-enable", file=file)
-        print("net plasmac:scribe-arm       <= plasmac.scribe-arm", file=file)
-        print("net plasmac:scribe-on        <= plasmac.scribe-on", file=file)
-        # check for arc voltage encoder
-        self.d.qtplasmacvscale = 1
-        self.d.qtplasmacvoffset = 0
-        pinname = self.a.make_pinname(self.a.findsignal("arc-volt-enc-a"), substitution = self.d.useinisubstitution)
-        if pinname:
-            ending = ""
-            if "enc" in pinname: ending = ".velocity"
-            if self.d.voltsrdiv < 150:
-                dratio = self.d.voltsrdiv
-            else:
-                dratio = (self.d.voltsrdiv + 100000) / 100000
-            if self.d.voltsmodel.startswith("2"):
-                if "(W1 down)" in self.d.voltsmodel:
-                    thcadvolts = 5
-                else:
-                    thcadvolts = 10
-            else:
-                thcadvolts = int(self.d.voltsmodel)
-            self.d.qtplasmacvscale = dratio / (((self.d.voltsfullf - self.d.voltszerof) * 1000) / int(self.d.voltsfjumper) / thcadvolts)
-            self.d.qtplasmacvoffset = self.d.voltszerof * 1000 / int(self.d.voltsfjumper)
-            # arc voltage in hal file
-            print(_("\n# ---ARC VOLTAGE ENCODER---"), file=file)
-            print("net plasmac:arc-voltage-in <= %s%s"% (pinname, ending), file=file)
-            print("setp {}.counter-mode  1".format(pinname), file=file)
-            print("setp {}.filter        1".format(pinname), file=file)
-            print("setp {}.scale        -1".format(pinname), file=file)
-        # check for ohmic sensing with a relay contact or similar
-        pinname = self.a.make_pinname(self.a.findsignal("plasmac:ohmic-sense-in"), substitution = self.d.useinisubstitution)
-        if pinname:
-            vscale = 1
-            voffset = 0
-            print(_("\n# ---OHMIC SENSE LINK---"), file=file)
-            print("net plasmac:ohmic-probe <= plasmac.ohmic-sense-out", file=file)
-        # write custom hal file
-        chfile = os.path.join(base, "custom.hal")
-        if not os.path.exists(chfile):
-            f1 = open(chfile, "w")
-            print(_("# Include your custom HAL commands here"), file=f1)
-            print(_("# This file will not be overwritten when you run PNCconf again"), file=f1)
-            print(_("\n# ---COMMON PLASMAC DEBOUNCE---"), file=f1)
-            print(_("# for the float and ohmic inputs each increment in delay is"), file=f1)
-            print(_("# is a 0.001mm (0.00004\") increase in any probed height result"), file=f1)
-            print("setp db_float.delay     5", file=f1)
-            if pinname:
-                print(_("# set to zero if using internal ohmic sensing"), file=f1)
-                print("setp db_ohmic.delay     0", file=f1)
-            else:
-                print("setp db_ohmic.delay     5", file=f1)
-            print("setp db_breakaway.delay 5", file=f1)
-            print("setp db_arc-ok.delay    5", file=f1)
-            if pinname:
-                self.plasmac_ohmic_sense(f1)
-            # hints for fine tuning
-            print(_("\n\n\n########################################"), file=f1)
-            print(_("# The following variables are available for fine tuning some parameters."), file=f1)
-            print(_("# To use any of these, uncomment the required setp line and set an appropriate value.\n"), file=f1)
-            print(_("# Dampen excessive noise on the arc voltage input"), file=f1)
-            print(_("# default = 0 (volts)"), file=f1)
-            print("#setp plasmac.lowpass-frequency 0\n", file=f1)
-            print(_("# The time delay from losing the arc ok signal until QtPlasmaC reacts to the arc loss."), file=f1)
-            print(_("# default = 0.0 (seconds)"), file=f1)
-            print("#setp plasmac.arc-lost-delay 0.0\n", file=f1)
-            print(_("# For mode 0 Arc-OK only, the number of consecutive readings within the threshold that are required to set the Arc-OK signal."), file=f1)
-            print(_("# default = 6"), file=f1)
-            print("#setp plasmac.arc-ok-counts 6\n", file=f1)
-            print(_("# For mode 0 Arc-OK only, the maximum voltage deviation that is allowed for a valid voltage to set the Arc OK signal."), file=f1)
-            print(_("# default = 10 (volts)"), file=f1)
-            print("#setp plasmac.arc-ok-threshold 10\n", file=f1)
-            print(_("# The voltage above and below 0V that will display as 0V. Prevents small fluctuations from flickering the voltage display."), file=f1)
-            print(_("# default = 0 (volts)"), file=f1)
-            print("#setp plasmac.zero-window 0\n", file=f1)
-            print(_("# The distance (in millimeters) away from the Z MAX_LIMIT that QtPlasmaC will allow the Z axis to travel while under machine control."), file=f1)
-            print(_("# default = 5 (mm)"), file=f1)
-            print("#setp plasmac.max-offset 5\n", file=f1)
-            print(_("# The required number of consecutive times that the threshold has been exceeded before applying the void lock to the THC."), file=f1)
-            print(_("# default = 2"), file=f1)
-            print("#setp plasmac.kerf-error-max 2\n", file=f1)
-            f1.close()
-        else:
-            f1 = open(chfile, "r")
-            chdata = f1.readlines()
-            f1.close()
-            ohmics = False
-            for line in chdata:
-                if "plasmac.ohmic-sense" in line:
-                    return
-            f1 = open(chfile, "w")
-            for line in chdata:
-                if "db_ohmic.delay" in line and line.split("delay")[1].strip() != '0':
-                    print(_("# set to zero if using internal ohmic sensing"), file=f1)
-                    line = "setp db_ohmic.delay     0"
-                print(line.strip(), file=f1)
-            self.plasmac_ohmic_sense(f1)
 
-    def qtplasmac_prefs(self, prefsfile):
-        def putPrefs(prefs, file, section, option, value):
-            if prefs.has_section(section):
-                prefs.set(section, option, str(value))
-                prefs.write(open(prefsfile, "w"))
-            else:
-                prefs.add_section(section)
-                prefs.set(section, option, str(value))
-                prefs.write(open(prefsfile, "w"))
-        from configparser import RawConfigParser
-        prefs = RawConfigParser()
-        prefs.optionxform = str
-        putPrefs(prefs, prefsfile, 'PLASMA_PARAMETERS', 'Arc Voltage Offset', '{:.3f}'.format(self.d.qtplasmacvoffset))
-        putPrefs(prefs, prefsfile, 'PLASMA_PARAMETERS', 'Arc Voltage Scale', '{:.6f}'.format(self.d.qtplasmacvscale))
-        putPrefs(prefs, prefsfile, 'GUI_OPTIONS', 'Mode', self.d.qtplasmacmode)
-        putPrefs(prefs, prefsfile, 'GUI_OPTIONS', 'Estop type', self.d.qtplasmacestop)
-        dro = 'top' if self.d.qtplasmacdro else 'bottom'
-        putPrefs(prefs, prefsfile, 'GUI_OPTIONS', 'DRO position', dro)
-        putPrefs(prefs, prefsfile, 'GUI_OPTIONS', 'Flash error', self.d.qtplasmacerror)
-        putPrefs(prefs, prefsfile, 'GUI_OPTIONS', 'Hide run', self.d.qtplasmacstart)
-        putPrefs(prefs, prefsfile, 'GUI_OPTIONS', 'Hide pause', self.d.qtplasmacpause)
-        putPrefs(prefs, prefsfile, 'GUI_OPTIONS', 'Hide abort', self.d.qtplasmacstop)
-        for ub in range(1, 21):
-            putPrefs(prefs, prefsfile, 'BUTTONS', '{} Name'.format(ub), self.d.qtplasmac_bnames[ub-1])
-            putPrefs(prefs, prefsfile, 'BUTTONS', '{} Code'.format(ub), self.d.qtplasmac_bcodes[ub-1])
-        putPrefs(prefs, prefsfile, 'POWERMAX', 'Port', self.d.qtplasmacpmx)
 
     def plasmac_ohmic_sense(self, f1):
         print(_("\n# ---OHMIC SENSE CONTACT DEBOUNCE---"), file=f1)

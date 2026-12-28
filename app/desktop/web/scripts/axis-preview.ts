@@ -86,19 +86,19 @@ export function axisPreview(): Plugin {
   return {
     name: 'local-axis-preset-files',
     config: (_, env) => ({ define: {
-      __AXIS_PREVIEW_FILES__: JSON.stringify(env.command === 'serve' && !!helper),
+      __AXIS_PREVIEW_FILES__: String(env.command === 'serve' && !!helper),
     } }),
     configureServer(server) {
       server.middlewares.use('/__axis-presets', async (req, res) => {
-        res.setHeader('Content-Type', 'application/json')
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8')
         res.setHeader('Cache-Control', 'no-store')
         const host = req.headers.host ?? ''
         if (!/^(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$/.test(host)
           || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')
           || req.headers.origin !== 'http://' + host || req.method !== 'POST'
-          || req.headers['content-type'] !== 'application/json') {
+          || req.headers['content-type'] !== 'application/vnd.betterlinuxcnc.axis') {
           res.statusCode = 403
-          res.end('{}')
+          res.end()
           return
         }
         try {
@@ -112,20 +112,22 @@ export function axisPreview(): Plugin {
           }
           const body = Buffer.concat(chunks)
           if (!helper) {
-            const { operation, count } = JSON.parse(body.toString('utf8'))
-            if (operation !== 'read' || (count !== 3 && count !== 4 && count !== 5)) throw new Error('本机只支持读取轴配置')
-            res.end(JSON.stringify(await readPreset(count)))
+            const count = Number(/^read ([345])\n\.\n$/.exec(body.toString('utf8'))?.[1])
+            if (count !== 3 && count !== 4 && count !== 5) throw new Error('本机只支持读取轴配置')
+            const { revision, values } = await readPreset(count)
+            const fields = Object.entries(values).map(([key, value]) => `${key}=${value}\n`).join('')
+            res.end(`ok ${revision}\n${fields}.\n`)
             return
           }
           const child = execFile(helper, ['preview-parameters'], { timeout: 5000, maxBuffer: 32768 }, (error, stdout) => {
             if (error) res.statusCode = 503
-            res.end(error ? JSON.stringify({ error: '本机 Rust 配置服务不可用' }) : stdout)
+            res.end(error ? '本机 Rust 配置服务不可用' : stdout)
           })
           child.stdin?.on('error', () => { /* The exit callback reports the failure. */ })
           child.stdin?.end(body)
         } catch (error) {
           res.statusCode = 400
-          res.end(JSON.stringify({ error: String(error) }))
+          res.end(String(error))
         }
       })
     },

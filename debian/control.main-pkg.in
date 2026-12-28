@@ -19,6 +19,8 @@ Depends:
     python3-numpy,
     python3-cairo,
     python3-gi-cairo,
+    gir1.2-gstreamer-1.0,
+    sound-theme-freedesktop,
     python3-opengl,
     python3-configobj,
     python3-xlib,
@@ -28,7 +30,6 @@ Depends:
     bwidget (>= 1.7),
     tclreadline,
     tclx,
-    @QTVCP_DEPENDS@,
     procps, psmisc,
     udev
 Recommends:
@@ -40,7 +41,6 @@ Recommends:
     @PYTHON_IMAGING_TK@
 Suggests:
     mesaflash,
-    python3-poppler-qt5,
     onboard
 Description: motion controller for CNC machines and robots
  LinuxCNC is a fully-realised CNC machine controller that can interpret

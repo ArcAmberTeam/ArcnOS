@@ -40,7 +40,6 @@ class Private_Data:
                                 ['base',_('Base Information'),True,True],
                                 ['screen',_('Screen'),True,True],
                                 ['vcp',_('VCP'),True,True],
-                                ['ubuttons',_('User Buttons'),True,True],
                                 ['external',_('External Controls'),True,True],
                                 ['mesa0',_('Mesa Card 0'),False,True],
                                 ['mesa1',_('Mesa Card 1'),False,True],
@@ -62,12 +61,10 @@ class Private_Data:
                             ]
         self.EXTRA_MESA_FIRMWAREDATA = []
         self.prepare_block = False
-        self._AXIS = 1
         self._TKLINUXCNC = 2
         self._GMOCCAPY = 3
         self._TOUCHY = 4
-        self._QTDRAGON = 5
-        self._QTPLASMAC = 6
+        self.FRONTENDS = (self._TKLINUXCNC, self._GMOCCAPY, self._TOUCHY)
 
         self._SSCOMBOLEN = 60
         self._IMPERIAL = 0
@@ -1375,9 +1372,6 @@ class Private_Data:
         self.MESS_KERNEL_WRONG = _("You are using a realtime version of LinuxCNC but didn't load a realtime kernel so testing / tuning of hardware is\
                  unavailable.\nThis is possibly because you updated the OS and it doesn't automatically load the RTAI kernel anymore.\n"+
             "You are using the {} kernel.\nYou need to use kernel:".format(os.uname()[2]))
-        self.MESS_REPLACE_RC_FILE = _("Ok to replace AXIS's .axisrc file?\n\
- If you haven't added custom commands to this hidden file, outside of pncconf, then this should be fine.\n\
-Choosing no will mean AXIS options such as size/position and force maximum might not be as requested \n")
     def __getitem__(self, item):
         return getattr(self, item)
     def __setitem__(self, item, value):

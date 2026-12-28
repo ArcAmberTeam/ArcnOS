@@ -1,5 +1,5 @@
 //! Non-privileged file storage for the browser development server.
-use crate::{axis_parameters, configuration};
+use crate::{axis_parameters, axis_wire, configuration};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -17,7 +17,7 @@ const PRESETS: [&str; 3] = [
     include_str!("../../../../../tools/appliance/templates/axis-5.ini"),
 ];
 
-fn reply(dir: &Path, request: axis_parameters::Request) -> io::Result<serde_json::Value> {
+fn reply(dir: &Path, request: axis_parameters::Request) -> io::Result<axis_wire::Document> {
     let lock = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -69,9 +69,10 @@ fn reply(dir: &Path, request: axis_parameters::Request) -> io::Result<serde_json
         content = axis_parameters::edit(&content, count, &changes)?;
         configuration::replace(&path, &content, &path)?;
     }
-    Ok(
-        serde_json::json!({"revision":format!("{:x}",Sha256::digest(&content)), "values": axis_parameters::values(&content,count)?}),
-    )
+    Ok(axis_wire::Document {
+        revision: format!("{:x}", Sha256::digest(&content)),
+        values: axis_parameters::values(&content, count)?,
+    })
 }
 
 pub(super) fn run() -> u8 {
@@ -93,13 +94,12 @@ pub(super) fn run() -> u8 {
         if !info.is_dir() || info.uid() != uid || info.mode() & 0o077 != 0 {
             return Err(io::Error::other("Invalid preview directory"));
         }
-        reply(
-            &dir,
-            serde_json::from_slice(&axis_parameters::input(16384)?)?,
-        )
+        reply(&dir, axis_wire::parse(&axis_parameters::input(16384)?)?)
     })();
-    let value = result.unwrap_or_else(|e| serde_json::json!({"error":e.to_string()}));
-    if serde_json::to_writer(io::stdout(), &value).is_ok() {
+    if io::stdout()
+        .write_all(axis_wire::reply(result).as_bytes())
+        .is_ok()
+    {
         0
     } else {
         1
@@ -119,15 +119,15 @@ mod tests {
         let others = [read(3), read(5)];
         let save = || Request::Save {
             count: 4,
-            revision: before["revision"].as_str().unwrap().into(),
+            revision: before.revision.clone(),
             changes: [("C.measuredTravel".into(), "270".into())].into(),
         };
         assert_eq!(
-            reply(dir.path(), save()).unwrap()["values"]["C.measuredTravel"],
+            reply(dir.path(), save()).unwrap().values["C.measuredTravel"],
             "270"
         );
         assert!(reply(dir.path(), save()).is_err());
-        assert_eq!(read(4)["values"]["C.measuredTravel"], "270");
+        assert_eq!(read(4).values["C.measuredTravel"], "270");
         assert_eq!([read(3), read(5)], others);
         assert!(fs::read_to_string(dir.path().join("axis-4.ini"))
             .unwrap()
