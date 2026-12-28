@@ -1,0 +1,8 @@
+# Zhulong V2 BC cradle. Load after motion and the HostMot2 Ethernet driver.
+# HostMot2 reads each switch as 1 when pressed and 0 when released.
+# Each switch is both the negative limit and the home input.
+# This fragment owns the three home input connections. Omit the vendor HAL's
+# separate x-home-sw, y-home-sw and z-home-sw assignments when composing it.
+net x-neg-limit hm2_7i92.0.gpio.020.in => joint.0.neg-lim-sw-in joint.0.home-sw-in
+net y-neg-limit hm2_7i92.0.gpio.021.in => joint.1.neg-lim-sw-in joint.1.home-sw-in
+net z-neg-limit hm2_7i92.0.gpio.022.in => joint.2.neg-lim-sw-in joint.2.home-sw-in
