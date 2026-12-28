@@ -5,7 +5,6 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { WorkspacePage } from '../features/workspace'
 import { LimitFaultDialog, ManualControlPanel, ManualHomingDialog } from '../features/manual'
 import { PreviewPanel } from '../features/preview'
-import { SettingsPanel } from '../features/settings'
 import { useControllerConnection } from '../connection/client'
 import { loadSystemInfo } from '../connection/system-info'
 import { useTouchMode } from './useTouchMode'
@@ -23,6 +22,7 @@ const applicationVersion = __ARCNOS_VERSION__
 const adminSudo = window.cncAdminSudo
 const terminal = window.cncTerminal
 const modelLibrary = window.cncModels
+const SettingsPanel = defineAsyncComponent(() => import('../features/settings').then(module => module.SettingsPanel))
 const ModelLibraryPanel = defineAsyncComponent(() => import('../features/models').then(module => module.ModelLibraryPanel))
 const TerminalPanel = defineAsyncComponent(() => import('../features/terminal').then(module => module.TerminalPanel))
 const terminalKey = 'betterlinuxcnc.terminal.enabled'

@@ -89,6 +89,17 @@ def load(path, ini_override=None):
     elif ini_override is None:
         raise ValueError(f"请提供 --ini 或创建启动配置：{path}")
     _keys(data, ("ini", "cam", "startup_timeout", "shutdown_timeout"))
+    return _resolve(path, data, ini_override)
+
+
+def load_generated(path):
+    """Resolve only the fixed INI authorized by the startup service under the lease."""
+    if path.read_bytes() != b"[RUNTIME]\nINI = axis-5.ini\n":
+        raise ValueError("运行配置入口无效")
+    return _resolve(path, {"ini": "axis-5.ini"}, None)
+
+
+def _resolve(path, data, ini_override):
     ini = _path(ini_override, Path.cwd()) if ini_override else _path(data.get("ini"), path.parent)
     if not ini.is_file():
         raise ValueError(f"INI 不存在：{ini}")

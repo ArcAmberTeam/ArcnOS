@@ -5,11 +5,13 @@ import os
 import select
 import shutil
 import signal
+import socket
+import struct
 import subprocess
 import time
 from pathlib import Path
 
-GENERATED = Path("/etc/betterlinuxcnc/startup-configuration/generated/runtime.json")
+GENERATED = Path("/etc/betterlinuxcnc/startup-configuration/generated/runtime.ini")
 
 
 def _generation():
@@ -71,7 +73,7 @@ def _stop_display(process):
         process.stdout.close()
 
 
-def start_session(*, kiosk=False):
+def start_session(*, kiosk=False, handoff=""):
     command = shutil.which("systemctl")
     if command is None:
         raise ValueError("自动启动需要 systemd 用户服务；手动启动请使用 betterlinuxcnc-launch")
@@ -92,8 +94,9 @@ def start_session(*, kiosk=False):
         os.environ,
         BETTERCNC_KIOSK="1" if kiosk else "0",
         BETTERCNC_FULLSCREEN="1" if kiosk else "0",
+        BETTERCNC_KIOSK_HANDOFF=handoff,
     )
-    variables.extend(("BETTERCNC_KIOSK", "BETTERCNC_FULLSCREEN"))
+    variables.extend(("BETTERCNC_KIOSK", "BETTERCNC_FULLSCREEN", "BETTERCNC_KIOSK_HANDOFF"))
     subprocess.run([command, "--user", "daemon-reload"], check=True, timeout=10)
     subprocess.run(
         [command, "--user", "import-environment", *variables],
@@ -135,6 +138,31 @@ def _run_setup_desktop(stop_requested):
             time.sleep(2)
 
 
+def _listen_for_desktop():
+    # A fresh abstract socket has no stale file and grants no control capability.
+    token = os.urandom(16).hex()
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        listener.bind("\0betterlinuxcnc-visible-" + token)
+        listener.listen(1)
+        listener.setblocking(False)
+        return listener, token
+    except BaseException:
+        listener.close()
+        raise
+
+
+def _desktop_visible(listener):
+    try:
+        connection, _ = listener.accept()
+        with connection:
+            credentials = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+            _, uid, _ = struct.unpack("3i", credentials)
+            return uid == os.getuid()
+    except OSError:
+        return False
+
+
 def run_kiosk_session(config_path):
     """Own the X11 session lifetime independently of the supervised machine stack."""
     if os.getuid() == 0:
@@ -153,6 +181,8 @@ def run_kiosk_session(config_path):
         signal.SIGHUP: signal.signal(signal.SIGHUP, stop),
     }
     status_page = None
+    listener = None
+    handoff = ""
     try:
         try:
             _keep_display_visible()
@@ -166,13 +196,14 @@ def run_kiosk_session(config_path):
         generation = _generation() if generated else None
         try:
             status_page = _start_status_page(lambda: stopping)
+            listener, handoff = _listen_for_desktop()
         except (subprocess.SubprocessError, OSError, ValueError, RuntimeError) as error:
             # A late status window must never map over the native machine UI.
             print(f"专用状态页不可用：{error}", flush=True)
         if stopping:
             return 0
         try:
-            start_session(kiosk=True)
+            start_session(kiosk=True, handoff=handoff)
         except (subprocess.SubprocessError, OSError, ValueError) as error:
             print(f"CNC 启动失败，保留专用图形会话供维护处理：{error}", flush=True)
         # Never return to the display manager on service failure or an orderly
@@ -181,21 +212,33 @@ def run_kiosk_session(config_path):
         # container neither restarts the service nor sends machine commands.
         while not stopping:
             time.sleep(0.25)
+            if listener is not None and (
+                status_page.poll() is not None or _desktop_visible(listener)
+            ):
+                listener.close()
+                listener = None
+                _stop_display(status_page)
+                status_page = None
             if generated and _generation() != generation:
                 # The root broker publishes a generation only with the stack stopped.
                 # Never restart for a service exit or a stale marker.
                 if _generation() is None:
+                    if listener is not None:
+                        listener.close()
+                        listener = None
                     _stop_display(status_page)
                     status_page = None
                     _run_setup_desktop(lambda: stopping)
                 generation = _generation()
                 if not stopping and generation is not None:
                     try:
-                        start_session(kiosk=True)
+                        start_session(kiosk=True, handoff=handoff if listener else "")
                     except (subprocess.SubprocessError, OSError, ValueError) as error:
                         print(f"CNC 启动失败：{error}", flush=True)
         return 0
     finally:
+        if listener is not None:
+            listener.close()
         _stop_display(status_page)
         for sig, handler in previous.items():
             signal.signal(sig, handler)

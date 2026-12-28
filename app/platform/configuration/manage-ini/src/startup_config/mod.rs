@@ -5,17 +5,17 @@ pub(super) mod documents;
 mod estop;
 pub(crate) mod hints;
 mod homing;
+mod native;
 mod render;
 mod runtime;
 mod store;
 
 use crate::{
     axis_parameters::{self, Request, Values},
-    configuration,
+    axis_wire, configuration,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -78,7 +78,6 @@ struct Mesa {
     limit_inputs: homing::LimitInputs,
 }
 
-#[derive(Serialize)]
 struct Settings {
     launcher: Launcher,
     axes: BTreeMap<String, BTreeMap<u8, Values>>,
@@ -132,7 +131,7 @@ impl Launcher {
 // BEGIN: StartupSettings
 impl Settings {
     fn revision(&self) -> io::Result<String> {
-        Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(self)?)))
+        Ok(store::digest(&self.files()?))
     }
 
     fn status(&self) -> Value {
@@ -192,10 +191,19 @@ impl Settings {
         Ok(())
     }
 
-    fn request(&mut self, request: Request, root: &Path) -> io::Result<Value> {
-        let before = self.revision()?;
+    fn request(
+        &mut self,
+        request: Request,
+        root: &Path,
+        before: String,
+    ) -> io::Result<axis_wire::Document> {
         let count = match request {
-            Request::Read { count } => count,
+            Request::Read { count } => {
+                return Ok(axis_wire::Document {
+                    revision: before,
+                    values: self.render(count)?.values,
+                });
+            }
             Request::Save {
                 count,
                 revision,
@@ -208,19 +216,21 @@ impl Settings {
         };
         let rendered = self.render(count)?;
         let revision = self.commit(root, &before)?;
-        Ok(json!({"revision":revision,"values":rendered.values}))
+        Ok(axis_wire::Document {
+            revision,
+            values: rendered.values,
+        })
     }
 
     fn commit(&self, root: &Path, before: &str) -> io::Result<String> {
-        let revision = self.revision()?;
+        let files = self.files()?;
+        let revision = store::digest(&files);
         if before != revision {
-            self.require_reviewed_settings(Self::load(root)?)?;
+            let previous = Self::snapshot(root, self.launcher.mode == "setup")?;
+            require(previous.revision == before, "配置已更改，请刷新后再保存")?;
+            self.require_reviewed_settings(previous.settings, &revision)?;
             configuration::backup_stopped()?;
-            require(
-                !machine_present()? && Self::load(root)?.revision()? == before,
-                "备份期间配置已改变，请刷新",
-            )?;
-            self.publish(root, true)?;
+            store::publish(root, &files, Some(&previous.original))?;
         }
         Ok(revision)
     }
@@ -258,16 +268,21 @@ enum Message {
     Json(documents::Edit),
 }
 
-fn serve() -> io::Result<Value> {
-    let uid = axis_parameters::peer_uid()?;
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Reply {
+    Axis(axis_wire::Document),
+    Editor(configuration::Document),
+}
+
+fn serve(uid: libc::uid_t, message: Message) -> io::Result<Reply> {
     let operator = uid != 0 && crate::permissions::account_uid(c"linuxcnc") == Ok(uid);
     let maintenance = uid != 0 && crate::permissions::account_uid(c"cnc-maint") == Ok(uid);
     require(operator || maintenance, "未授权的配置请求")?;
-    let message: Message = serde_json::from_slice(&axis_parameters::input(16384)?)?;
     let write = match message {
         Message::Axis(request) if machine_present()? => {
             require(operator, "需要操作员账户")?;
-            return axis_parameters::installed_profile(request);
+            return axis_parameters::installed_profile(request).map(Reply::Axis);
         }
         Message::Axis(ref request) => {
             require(operator, "需要操作员账户")?;
@@ -288,11 +303,43 @@ fn serve() -> io::Result<Value> {
         "已有正式机床配置，无法修改离线启动文件",
     )?;
     let root = Path::new(ROOT);
-    let mut settings = Settings::load(root)?;
+    let allow_revocation = matches!(&message, Message::Json(
+        documents::Edit::ReadJson {target} | documents::Edit::SaveJson {target, ..}
+    ) if target == "launcher.json");
+    let store::Snapshot {
+        mut settings,
+        revision,
+        ..
+    } = Settings::snapshot(root, allow_revocation)?;
     match message {
-        Message::Axis(request) => settings.request(request, root),
-        Message::Json(edit) => Ok(serde_json::to_value(settings.document(edit, root)?)?),
+        Message::Axis(request) => settings.request(request, root, revision).map(Reply::Axis),
+        Message::Json(edit) => settings.document(edit, root, revision).map(Reply::Editor),
     }
+}
+
+fn respond() -> io::Result<()> {
+    let uid = axis_parameters::peer_uid()?;
+    let bytes = axis_parameters::input(16384)?;
+    let mut output = io::stdout().lock();
+    if bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{') {
+        // PA and older clients still use the document protocol.
+        let response = serde_json::from_slice(&bytes)
+            .map_err(io::Error::from)
+            .and_then(|message| serve(uid, message));
+        match response {
+            Ok(doc) => serde_json::to_writer(&mut output, &doc)?,
+            Err(error) => serde_json::to_writer(&mut output, &json!({"error":error.to_string()}))?,
+        }
+    } else {
+        let response = axis_wire::parse(&bytes).and_then(|request| {
+            match serve(uid, Message::Axis(request))? {
+                Reply::Axis(doc) => Ok(doc),
+                Reply::Editor(_) => Err(io::Error::other("Unexpected configuration reply")),
+            }
+        });
+        output.write_all(axis_wire::reply(response).as_bytes())?;
+    }
+    output.flush()
 }
 
 pub(super) fn run() -> io::Result<()> {
@@ -303,7 +350,6 @@ pub(super) fn run() -> io::Result<()> {
         let _lease = configuration::configuration_lock(false)?;
         require(!machine_present()?, "已有机床配置")?;
         let settings = Settings::load(root)?;
-        settings.verify_runtime(root)?;
         return Ok(serde_json::to_writer(io::stdout(), &settings.status())?);
     }
     // SAFETY: these calls read process credentials only.
@@ -317,9 +363,7 @@ pub(super) fn run() -> io::Result<()> {
             store::initialize(root, Path::new(DEFAULTS))?;
         }
     } else if args[0] == "serve" {
-        let reply = serve().unwrap_or_else(|e| json!({"error":e.to_string()}));
-        serde_json::to_writer(io::stdout().lock(), &reply)?;
-        io::stdout().flush()?;
+        respond()?;
     } else {
         return Err(io::Error::other("Unknown startup configuration operation"));
     }

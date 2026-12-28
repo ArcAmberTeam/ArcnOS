@@ -1,8 +1,36 @@
 import { test, expect, _electron } from '@playwright/test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { access, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
+
+test('leaving the gallery releases an unfinished thumbnail worker', async ({ page }) => {
+  await page.addInitScript(() => {
+    const usage = { started: 0, stopped: 0 }
+    Object.assign(window, {
+      usage,
+      Worker: class {
+        postMessage() { usage.started++ }
+        terminate() { usage.stopped++ }
+      },
+      cncModels: {
+        list: async () => ({ directory: '3dlist', entries: [
+          { name: 'Fixture', revision: '1', modified: 1, models: ['part.stl'] },
+        ] }),
+        read: async () => new ArrayBuffer(84),
+      },
+    })
+  })
+  const usage = () => page.evaluate(() => (window as unknown as {
+    usage: { started: number; stopped: number }
+  }).usage)
+  await page.goto('/')
+  expect(await usage()).toEqual({ started: 0, stopped: 0 })
+  await page.getByRole('button', { name: '模型', exact: true }).click()
+  await expect.poll(usage).toEqual({ started: 1, stopped: 0 })
+  await page.getByRole('button', { name: '预览', exact: true }).click()
+  await expect.poll(usage).toEqual({ started: 1, stopped: 1 })
+})
 
 test('offline kiosk loads the real bundled Orbit STL and STEP without machine access', async () => {
   test.setTimeout(60000)
@@ -10,8 +38,12 @@ test('offline kiosk loads the real bundled Orbit STL and STEP without machine ac
   const desktop = await _electron.launch({ args: ['--no-sandbox', '.', '--desktop-preview', '--kiosk', '--user-data-dir=' + directory] })
   try {
     const page = await desktop.firstWindow()
+    await expect(page.getByRole('heading', { name: '预览' })).toBeVisible()
+    const library = join(await desktop.evaluate(({ app }) => app.getPath('userData')), '3dlist')
+    await expect(access(library)).rejects.toMatchObject({ code: 'ENOENT' })
     await page.getByRole('button', { name: '模型', exact: true }).click()
     await page.getByRole('button', { name: '01 Orbit 50' }).click()
+    await access(library)
     await expect(page.getByRole('button', { name: '空载演示' })).toBeDisabled()
     await expect(page.getByRole('button', { name: '加工', exact: true })).toHaveCount(0)
     expect(await page.evaluate(() => !!window.cncControl)).toBe(false)

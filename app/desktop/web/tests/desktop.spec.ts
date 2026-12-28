@@ -1,5 +1,6 @@
 import { test, expect, _electron } from '@playwright/test'
 import net from 'node:net'
+import { randomBytes } from 'node:crypto'
 import { mkdtemp, chmod, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -57,12 +58,23 @@ test('sandboxed desktop bridge sends real framed requests and stops on release a
   })
   await new Promise<void>(resolve => server.listen(socketPath, resolve))
   await chmod(socketPath, 0o600)
+  const token = randomBytes(16).toString('hex')
+  let handoffs = 0
+  const visible = net.createServer(socket => { handoffs++; socket.end() })
+  if (process.platform === 'linux') {
+    await new Promise<void>(resolve => visible.listen('\0betterlinuxcnc-visible-' + token, resolve))
+  }
   let desktop: Awaited<ReturnType<typeof _electron.launch>> | undefined
   try {
-    desktop = await _electron.launch({ args: ['--no-sandbox', '.', '--kiosk', '--socket', socketPath] })
+    desktop = await _electron.launch({
+      args: ['--no-sandbox', '.', '--kiosk', '--socket', socketPath],
+      env: { ...process.env, BETTERCNC_KIOSK_HANDOFF: token },
+    })
     const page = await desktop.firstWindow()
     if (process.platform === 'linux') {
       expect(await desktop.evaluate(({ app }) => app.isHardwareAccelerationEnabled())).toBe(false)
+      await expect.poll(() => handoffs).toBe(1)
+      expect(commands).toEqual([])
     }
     expect(await page.evaluate(() => Object.keys(window.cncAdminSudo ?? {}).sort())).toEqual(['enroll', 'maintenanceStatus', 'needsSetup', 'setEnabled', 'setMaintenanceEnabled', 'status'])
     await expect(page.evaluate(() => window.cncAdminSudo!.setEnabled(true, ''))).rejects.toThrow('管理员密码')
@@ -154,6 +166,7 @@ test('sandboxed desktop bridge sends real framed requests and stops on release a
     expect(commands.some(item => ['machine.power', 'machine.home-all', 'motion.mode'].includes(item.action))).toBe(false)
   } finally {
     closing = true
+    if (visible.listening) visible.close()
     await desktop?.close()
     sockets.forEach(socket => socket.destroy())
     await new Promise<void>(resolve => server.close(() => resolve()))
