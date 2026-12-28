@@ -3,6 +3,15 @@ use std::path::PathBuf;
 
 fn defaults() -> Settings {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../startup-configuration");
+    Settings::from_ini(
+        &fs::read_to_string(root.join(native::ENTRY)).unwrap(),
+        |path| fs::read_to_string(root.join(path)),
+    )
+    .unwrap()
+}
+
+fn legacy_defaults() -> Settings {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/legacy");
     let bytes = |name: &str| fs::read(root.join(name)).unwrap();
     let launcher: Launcher = serde_json::from_slice(&bytes("launcher.json")).unwrap();
     launcher.validate().unwrap();
@@ -17,6 +26,55 @@ fn defaults() -> Settings {
         estop: serde_json::from_slice(&bytes(&launcher.estop)).unwrap(),
         launcher,
     }
+}
+
+fn reopen(settings: &Settings) -> Settings {
+    let files = settings.files().unwrap();
+    assert!(files
+        .keys()
+        .all(|key| key.ends_with(".ini") || key.ends_with(".hal")));
+    let loaded = Settings::from_ini(&files[native::ENTRY], |name| Ok(files[name].clone())).unwrap();
+    assert_eq!(files, loaded.files().unwrap());
+    assert_eq!(settings.axes, loaded.axes);
+    assert_eq!(settings.motors, loaded.motors);
+    assert_eq!(settings.revision().unwrap(), loaded.revision().unwrap());
+    loaded
+}
+
+#[test]
+fn native_templates_preserve_the_existing_machine_defaults() {
+    let current = reopen(&defaults());
+    let old = legacy_defaults();
+    assert_eq!(current.files().unwrap(), old.files().unwrap());
+    assert_eq!(current.axes, old.axes);
+    assert_eq!(current.motors, old.motors);
+    assert_eq!(current.files().unwrap().len(), 7);
+}
+
+#[test]
+fn partial_drives_and_original_units_survive_native_reopen() {
+    let mut settings = defaults();
+    settings
+        .change(
+            3,
+            changes(&[
+                ("X.maxFeed", "123.4560"),
+                ("X.direction", "negative"),
+                ("X.drive", "1"),
+                ("Y.scale", "100"),
+                ("Z.direction", "positive"),
+                ("Z.scale", "50"),
+                ("mesa.address", "192.0.2.22"),
+            ]),
+        )
+        .unwrap();
+    let mut loaded = reopen(&settings);
+    loaded.change(3, changes(&[("X.scale", "32")])).unwrap();
+    let reloaded = reopen(&loaded);
+    let text = &reloaded.files().unwrap()["generated/axis-3.ini"];
+    assert_eq!(crate::ini::get(text, "JOINT_0", "STEP_SCALE"), Some("-32"));
+    assert_eq!(reloaded.axes["X"][&3]["maxFeed"], "123.4560");
+    assert_eq!(reloaded.axes["X"][&4]["maxFeed"], "300");
 }
 
 fn changes(entries: &[(&str, &str)]) -> Values {
@@ -46,7 +104,7 @@ fn checkout_contains_every_reference_and_generates_only_offline_defaults() {
 }
 
 #[test]
-fn drive_changes_render_from_json_without_crossing_profiles() {
+fn drive_changes_render_from_ini_without_crossing_profiles() {
     let mut settings = defaults();
     let other = settings.render(4).unwrap().ini;
     let revision = settings.revision().unwrap();
@@ -67,7 +125,7 @@ fn drive_changes_render_from_json_without_crossing_profiles() {
         .unwrap();
     assert_ne!(settings.revision().unwrap(), revision);
     assert_eq!(settings.render(4).unwrap().ini, other);
-    let output = settings.render(3).unwrap();
+    let output = reopen(&settings).render(3).unwrap();
     assert!(output.ini.contains("STEP_SCALE = -200"));
     assert!(output.ini.contains("MAX_VELOCITY = 3\n"));
     assert!(output
@@ -83,7 +141,9 @@ fn drive_changes_render_from_json_without_crossing_profiles() {
         revision,
         changes: Values::new(),
     };
-    assert!(settings.request(stale, Path::new("/unused")).is_err());
+    assert!(settings
+        .request(stale, Path::new("/unused"), settings.revision().unwrap())
+        .is_err());
 }
 
 #[test]
@@ -585,7 +645,8 @@ fn limit_map_edits_keep_the_home_side_and_reject_conflicts() {
                 revision: s.revision().unwrap(),
                 content: legacy.to_string(),
             },
-            Path::new("/unused")
+            Path::new("/unused"),
+            s.revision().unwrap()
         )
         .is_err());
     assert!(s.render(5).unwrap().hal.contains("gpio.033"));
@@ -696,6 +757,12 @@ fn live_profile_is_gated_and_wires_each_step_generator_once() {
         );
     }
     let jog_ini = output.ini;
+    settings = reopen(&settings);
+    assert_eq!(settings.axes["B"][&5]["maxFeed"], "300");
+    assert_eq!(
+        settings.files().unwrap()[runtime::ENTRY],
+        runtime::ACTIVATED
+    );
     settings.launcher.mode = "ready".into();
     assert!(settings.render(5).is_err());
     let v = &mut settings.launcher.verification;

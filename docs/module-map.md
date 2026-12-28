@@ -2,7 +2,7 @@
 
 2026-10-25: project-owned applications were consolidated under `app/` by responsibility; HAL and device drivers returned to upstream physical paths under `src/hal/`. Module build manifests declare languages. Python package names, Rust crate names, control protocols, and installed commands remain compatible. See root [AGENT.md](../AGENT.md).
 
-2026-10-27: CAM communication, application updating, and Mesa updating now live under `app/platform/`. This groups platform capabilities without changing installed commands, systemd units, protocols, or privilege boundaries. Python control, Qt backend, and launcher ownership are unchanged. Configuration management is planned separately; no configuration-write interface is added by this move.
+2026-10-27: CAM communication, application updating, and Mesa updating now live under `app/platform/`. This groups platform capabilities without changing installed commands, systemd units, protocols, or privilege boundaries. Python control, desktop, and launcher ownership are unchanged. Configuration management is planned separately; no configuration-write interface is added by this move.
 
 ## Source ownership
 
@@ -10,11 +10,13 @@
 CMakeLists.txt               Product application build/test/install/package composition
 cmake/ApplicationInstall.cmake Default /usr and lib installation layout
 app/
-  desktop/                   PySide6 + QML desktop
-    app/                     GUI startup
-    python/bettercnc/         desktop adapter and session Unix client
-    qml/BetterCnc/            Ui, Catalog, Manual, Toolpath, Program, Chrome
-    tests/                   QML public UI and Python public-interface tests
+  desktop/                   Vue/TypeScript + Electron desktop
+    app/                     Installed executable wrappers
+    python/bettercnc/         Headless session and metadata
+    web/src/                 Vue features, controls, catalog, bridge contract
+    web/electron/            Restricted IPC, Unix session, maintenance adapters
+    web/tests/               Browser interaction and layout checks
+    tests/                   Python public-interface tests
   controller/                Python controller, machine rules, isolated interpretation preview
     src/                     Public service, controller, preview packages
     tests/                   Control, protocol, file, preview verification
@@ -48,16 +50,16 @@ docs/                        Project and upstream documentation
 .github/workflows/release.yml Official DEBs for merged main PRs labeled build-release
 ```
 
-Organize internals by function/device/bus, adding platform/CPU directories only for actual differences. Keep mixed-language components intact: HAL C++ bindings/Python generators belong to HAL; desktop C++ UI-test launcher belongs to desktop. Root language-based modules are no longer maintained.
+Organize internals by function/device/bus, adding platform/CPU directories only for actual differences. Keep mixed-language components intact: HAL C++ bindings/Python generators belong to HAL; desktop TypeScript adapters belong to desktop. Root language-based modules are no longer maintained.
 
 ## Communication and dependencies
 
 Existing control chain:
 
 ```text
-QML feature modules
-  → bettercnc.desktop: PySide6 QObject, read-only snapshots and user operations
-  → bettercnc.session: v2 Unix socket
+Vue feature modules
+  → restricted Electron preload bridge: snapshots and explicit user operations
+  → Electron main process: v2 Unix socket
   → betterlinuxcnc_service: session ownership, serial commands, preview process scheduling
       → bettercnc_controller.Controller: LinuxCNC API, machine rules, file writes
       → bettercnc_preview: separate process invoking LinuxCNC gcode extension
@@ -65,7 +67,7 @@ QML feature modules
   → HAL and C/C++ device drivers
 ```
 
-`tools/diagnostics → Unix socket → Python v1 health` is independent diagnostics, without control sessions, v2 replacement, or actual-connectivity determination. Qt machine control does not pass through Rust; updating separately uses a Rust CLI, without merged protocols/new FFI.
+`tools/diagnostics → Unix socket → Python v1 health` is independent diagnostics, without control sessions, v2 replacement, or actual-connectivity determination. Desktop machine control does not pass through Rust; updating separately uses a Rust CLI, without merged protocols/new FFI.
 
 CAM generates G-code on another device and sends it via TCP 6522 to Rust `betterlinuxcnc-cam-link`. protocol defines frames; inbox validates/saves files; transfer owns file-only upload lifecycle; homing submits independent homing; wf-transhoming.rs submits machining after homing. feedback returns state; control adapts v2 Unix; manual manages jogging leases; session composes connections/subscriptions; discovery owns UDP 8421. auto-run requires explicit start; upload never triggers motion. One Python Controller owns ordering, interlocks, cancellation, and persistence; duplicates/restarts do not replay. See [CAM protocol](cam-link-protocol.md).
 
@@ -73,20 +75,21 @@ Without a known machine IP, explicitly enable UDP discovery: machine broadcasts 
 
 | Owner | Public entry | Boundary |
 | --- | --- | --- |
-| Qt UI | Public types in BetterCnc.<Capability> qmldir | No direct sockets, files, processes, hardware |
-| Qt Python | bettercnc.desktop, bettercnc.session, bettercnc.__version__ | desktop uses public session/version; session standard library only |
+| Vue UI | Explicit desktop bridge types | No direct Node/Electron imports, sockets, processes, or hardware |
+| Electron | Restricted preload IPC and v2 Unix protocol | Main process owns external effects; controller owns machine policy |
+| Python headless client | bettercnc.session, bettercnc.__version__ | Standard-library transport and read-only connection CLI |
 | Startup | bettercnc_launcher.main, betterlinuxcnc-launch | Standard library; installed CLI/read-only v2, no service/machine internals |
 | Rust socket | src/lib.rs | Diagnostics query/data only; private transport |
 | Python service | betterlinuxcnc_service, Controller, StatusReader, bettercnc_preview | Public controller/preview collaboration, no reverse dependencies; StatusReader read-only |
 | Rust system service | betterlinuxcnc_services::run, betterlinuxcnc-cam-link | Independent network/inbox binary; public Unix control only |
-| Release updater | betterlinuxcnc-updater CLI | Qt JSON-lines requests fixed unit; root downloads/verifies without user paths/URLs/commands |
+| Release updater | betterlinuxcnc-updater CLI | Desktop JSON-lines requests fixed unit; root downloads/verifies without user paths/URLs/commands |
 | Mesa updates | betterlinuxcnc-mesa-update, betterlinuxcnc-mesa-flash CLIs | Separate download/root flashing; no updateable bitstream this version, writes rejected |
 | Appliance configuration | betterlinuxcnc-appliance | postinst only provisions; explicit plan/stage/prepare/activate; ordinary updates preserve login policy |
 | SSH maintenance | cnc-maint fixed ForceCommand | help/version/status/logs/diagnostics only; no shell, arbitrary paths, forwarding, uploads, elevation, machine commands |
 | HAL/drivers | Existing HAL/RTAPI | Device/signal adaptation, no dependency on new desktop/service |
 | Native core | Existing EMC/NML/RTAPI | Retains real-time responsibilities and mixed-language link boundaries |
 
-`app/platform/updater/` independently owns Release updates. Qt submits argument-free installation; root validates the package/machine state, normally stops linuxcnc user services, and backs up configuration/data. Backup failure prevents installation. The updater uses public read-only status, without control sessions; application version/install rules are in [application updates](firmware-updates.md).
+`app/platform/updater/` independently owns Release updates. The desktop submits argument-free installation; root validates the package/machine state, normally stops linuxcnc user services, and backs up configuration/data. Backup failure prevents installation. The updater uses public read-only status, without control sessions; application version/install rules are in [application updates](firmware-updates.md).
 
 LinuxCNC owns interpretation, interpolation, and real-time control. Desktop/transport perform no servo-cycle work. Sending is not completion; reconnect never replays. See [local control protocol](local-control-protocol.md) for units/lifecycle. Implementation/tests do not establish actual machine, INI/HAL, or target graphics acceptance.
 
@@ -94,7 +97,7 @@ LinuxCNC owns interpretation, interpolation, and real-time control. Desktop/tran
 
 Root CMake combines applications/appliance tools, each owning its install rules. It does not compile/install the native core. The user currently prohibits local/target builds and source tests, including Docker. CMake/CTest, Rust, and Python verification runs only in GitHub CI; target downloads completed DEBs. Public Python APIs/IPC remain the boundaries; build aggregation grants no private cross-module access.
 
-Official DEBs additionally enable BETTERCNC_BUILD_MESA_HOMING=ON. tools/mesa-homing/build.py generates LinuxCNC 2.9.10 headers/halcompile in temporary source copies, then compiles fixed vendor zhulong_homing, not the full core. Ordinary Qt/launcher checks disable this by default. Install only `/usr/lib/linuxcnc/modules/zhulong_homing.so` and `/usr/share/betterlinuxcnc/homing/provenance.json`, without replacing other native modules. SOURCE.json pins vendor per-file/archive hashes, source commit, and release-manifest hash; do not edit vendor in place.
+Official DEBs additionally enable BETTERCNC_BUILD_MESA_HOMING=ON. tools/mesa-homing/build.py generates LinuxCNC 2.9.10 headers/halcompile in temporary source copies, then compiles fixed vendor zhulong_homing, not the full core. Ordinary desktop/launcher checks disable this by default. Install only `/usr/lib/linuxcnc/modules/zhulong_homing.so` and `/usr/share/betterlinuxcnc/homing/provenance.json`, without replacing other native modules. SOURCE.json pins vendor per-file/archive hashes, source commit, and release-manifest hash; do not edit vendor in place.
 
 Twenty-seven public API software scenarios use the same generated headers; separate CI runs original vendor generator regressions/GHDL simulation. Generator/simulation/ELF/20-symbol checks are not board acceptance. Application packages support existing LinuxCNC 2.9 systems, but HOMEMOD supports only upstream 2.9.10; explicit enablement verifies actual dpkg core version. Debian 13 default 2.9.4 is used only for package lifecycle checks, not module loading. Unknown total travel stays inputs-only without HOMEMOD/HOME.
 
@@ -113,7 +116,7 @@ HAL tools and src/rtapi/uspace_rtapi_app.cc retain legacy private-header access 
 - Independent mesa-homing job: shared native dependency headers, fixed module and 27 API scenarios, generator regressions/GHDL; no module loading/hardware.
 - `.github/ci/python-check.sh service|preview|desktop|launcher`: current-source packages/public interfaces; preview requires real gcode.
 - Independent appliance-checks (3.11/3.13): Ruff/format/public CLI, including migration, preservation, SSH restrictions; root CTest also registers appliance-provisioning.
-- `app/desktop/scripts/ci-check.sh --suite desktop|qml`: Python desktop versus QML; no arguments runs all Qt checks.
+- `app/desktop/scripts/ci-check.sh`: boundary, TypeScript, session/protocol, browser UI, Electron startup, and bundle checks.
 - tools/diagnostics/, app/platform/cam-link/, app/platform/updater/, app/platform/mesa-update/: cargo fmt --check, cargo check --locked --all-targets, cargo clippy --locked --all-targets -- -D warnings, cargo test --locked. Cross-process tests need Python 3.11+, selectable by SERVICE_TEST_PYTHON.
 - `.github/ci/check-configs.py` and config-tests/: HAL/INI/Tcl static syntax, local references, include cycles.
 

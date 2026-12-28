@@ -64,7 +64,6 @@ O5     endwhile
 O6     if [[#<wait> eq 1] and [[#<yct> eq 0] and [#<xct> eq 0]]]
          (debug, S to Begin Rectangle Probe)
          m0 (mandatory stop)
-         M110 (axisui.notifications-clear)
 O6     endif
        G38.2Z#<zprobe> (probe until contact, toward work, with error)
        G0z#<zsafe>

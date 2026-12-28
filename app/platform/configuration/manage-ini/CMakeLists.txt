@@ -27,4 +27,4 @@ install(PROGRAMS "${pa_binary}" DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(PROGRAMS "${pa_helper}" "${startup_config}" DESTINATION "${CMAKE_INSTALL_LIBDIR}/betterlinuxcnc/manage-ini")
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../../../startup-configuration/"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/betterlinuxcnc/startup-configuration"
-    FILES_MATCHING PATTERN "*.json")
+    FILES_MATCHING PATTERN "*.ini")

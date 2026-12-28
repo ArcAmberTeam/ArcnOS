@@ -119,7 +119,7 @@ class InstallationTests(unittest.TestCase):
         )
         self.assertEqual((control / "postinst").stat().st_mode & 0o7777, 0o755)
         fields = {}
-        for field in ("Package", "Version", "Architecture", "Depends"):
+        for field in ("Package", "Version", "Architecture", "Depends", "Suggests"):
             result = subprocess.run(
                 ["dpkg-deb", "--field", str(package), field],
                 capture_output=True,
@@ -146,6 +146,9 @@ class InstallationTests(unittest.TestCase):
             f"betterlinuxcnc_{fields['Version']}_{fields['Architecture']}.deb",
         )
         dependencies = {entry.strip().split()[0] for entry in fields["Depends"].split(",")}
+        maintenance = {"git", "cmake", "build-essential", "pkg-config", "rustup"}
+        self.assertTrue(maintenance.isdisjoint(dependencies))
+        self.assertTrue(maintenance <= {item.strip() for item in fields["Suggests"].split(",")})
         self.assertNotIn("pkexec", dependencies)
         self.assertTrue(
             {
@@ -309,7 +312,7 @@ class InstallationTests(unittest.TestCase):
             )
             self.assertEqual(
                 parser["Unit"]["ConditionFileNotEmpty"],
-                "|/etc/betterlinuxcnc/startup-configuration/generated/runtime.json",
+                "|/etc/betterlinuxcnc/startup-configuration/generated/runtime.ini",
             )
             self.assertIn("SIGKILL", parser["Service"]["RestartPreventExitStatus"])
             self.assertIn("78", parser["Service"]["RestartPreventExitStatus"])

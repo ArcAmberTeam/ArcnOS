@@ -40,7 +40,7 @@ import os
 import mimetypes
 
 # Set up logging
-from qtvcp import logger
+import linuxcnc_logger as logger
 
 LOG = logger.getLogger(__name__)
 # Force the log level for this module

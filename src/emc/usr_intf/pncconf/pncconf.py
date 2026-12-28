@@ -341,60 +341,40 @@ class App:
             #self.write_readme(base)
             self.INI.write_inifile(base)
             self.HAL.write_halfile(base)
-            # qtplasmac specific
-            if self.d.frontend == _PD._QTPLASMAC:
-                # copy M190 file
-                if BASE == "/usr":
-                    m190Path = os.path.join(BASE, 'share/doc/linuxcnc/examples/sample-configs/sim/qtplasmac/M190')
-                else:
-                    m190Path = os.path.join(BASE, 'configs/sim/qtplasmac/M190')
-                shutil.copy(m190Path, os.path.join(base, 'M190'))
-                # different looking tool table for qtplasmac
-
-                dest = os.path.join(base, "tool.tbl")
-                if not os.path.exists(dest):
-                    file = open(dest, "w")
-                    print("T0 P1 X0 Y0 ;torch", file=file)
-                    print("T1 P2 X0 Y0 ;scribe", file=file)
-                    file.close()
-
-            # _not_ qtplasmac
-            else:
-                dest = os.path.join(base, "tool.tbl")
-                print (base,'\ncopy:',dest,os.path.exists(dest))
-                if not os.path.exists(dest):
-                    print('copied')
-                    # different looking tool table for qtplasmac
-                    file = open(dest, "w")
-                    if self.d.axes == 2:# lathe
-                        if self.d.units == _PD._METRIC:
-                            print("T1 P1 D3 Z+3 I+95.000000 J+155.000000 Q1 ; Sample Tool", file=file)
-                            print("T2 P2 D3 I+85.000000 J+25.000000 Q2 ; Sample Tool", file=file)
-                            print("T3 P3 D3 I+275.000000 J+335.000000 Q3 ; Sample Tool", file=file)
-                            print("T4 P4 D3 I+265.000000 J+205.000000 Q4 ; Sample Tool", file=file)
-                        else:
-                            print("T1 P1 D0.100000 Z+0.100000 I+95.000000 J+155.000000 Q1 ; Sample Tool", file=file)
-                            print("T2 P2 D0.100000 I+85.000000 J+25.000000 Q2 ; Sample Tool", file=file)
-                            print("T3 P3 D0.100000 I+275.000000 J+335.000000 Q3 ; Sample Tool", file=file)
-                            print("T4 P4 D0.100000 I+265.000000 J+205.000000 Q4 ; Sample Tool", file=file)
-                            print("T5 P5 D0.100000 I+210.000000 J+150.000000 Q5 ; Sample Tool", file=file)
-                            print("T6 P6 D0.100000 X+0.500000 Z+0.500000 I+120.000000 J+60.000000 Q6 ; Sample Tool", file=file)
-                            print("T7 P7 D0.100000 I-30.000000 J+30.000000 Q7 ; Sample Tool", file=file)
-                            print("T8 P8 D0.100000 I+240.000000 J+300.000000 Q8 ; Sample Tool", file=file)
+            dest = os.path.join(base, "tool.tbl")
+            print (base,'\ncopy:',dest,os.path.exists(dest))
+            if not os.path.exists(dest):
+                print('copied')
+                file = open(dest, "w")
+                if self.d.axes == 2:# lathe
+                    if self.d.units == _PD._METRIC:
+                        print("T1 P1 D3 Z+3 I+95.000000 J+155.000000 Q1 ; Sample Tool", file=file)
+                        print("T2 P2 D3 I+85.000000 J+25.000000 Q2 ; Sample Tool", file=file)
+                        print("T3 P3 D3 I+275.000000 J+335.000000 Q3 ; Sample Tool", file=file)
+                        print("T4 P4 D3 I+265.000000 J+205.000000 Q4 ; Sample Tool", file=file)
                     else:
-                        if self.d.units == _PD._METRIC:
-                            print("T1 P1 Z0.511 D3 ;3mm end mill Sample Tool", file=file)
-                            print("T2 P4 Z0.1 D1.5 ;1.5mm  end mill Sample Tool", file=file)
-                            print("T3 P3 Z1.273 D5 ;5mm tap drill Sample Tool", file=file)
-                            print("T4 P2 Z10 D16 ;16 mm Sample Tool", file=file)
-                            print("T5 P5 Z25 D25 ;25mm er Sample Tool", file=file)
-                        else:
-                            print("T1 P1 Z0.511 D0.125 ;1/8 end mill Sample Tool", file=file)
-                            print("T2 P2 Z0.1 D0.0625 ;1/16 end mill Sample Tool", file=file)
-                            print("T3 P3 Z1.273 D0.201 ;#7 tap drill Sample Tool", file=file)
-                            print("T4 P4 Z0 D2 ; 2 inch mill Sample Tool", file=file)
+                        print("T1 P1 D0.100000 Z+0.100000 I+95.000000 J+155.000000 Q1 ; Sample Tool", file=file)
+                        print("T2 P2 D0.100000 I+85.000000 J+25.000000 Q2 ; Sample Tool", file=file)
+                        print("T3 P3 D0.100000 I+275.000000 J+335.000000 Q3 ; Sample Tool", file=file)
+                        print("T4 P4 D0.100000 I+265.000000 J+205.000000 Q4 ; Sample Tool", file=file)
+                        print("T5 P5 D0.100000 I+210.000000 J+150.000000 Q5 ; Sample Tool", file=file)
+                        print("T6 P6 D0.100000 X+0.500000 Z+0.500000 I+120.000000 J+60.000000 Q6 ; Sample Tool", file=file)
+                        print("T7 P7 D0.100000 I-30.000000 J+30.000000 Q7 ; Sample Tool", file=file)
+                        print("T8 P8 D0.100000 I+240.000000 J+300.000000 Q8 ; Sample Tool", file=file)
+                else:
+                    if self.d.units == _PD._METRIC:
+                        print("T1 P1 Z0.511 D3 ;3mm end mill Sample Tool", file=file)
+                        print("T2 P4 Z0.1 D1.5 ;1.5mm  end mill Sample Tool", file=file)
+                        print("T3 P3 Z1.273 D5 ;5mm tap drill Sample Tool", file=file)
+                        print("T4 P2 Z10 D16 ;16 mm Sample Tool", file=file)
+                        print("T5 P5 Z25 D25 ;25mm er Sample Tool", file=file)
+                    else:
+                        print("T1 P1 Z0.511 D0.125 ;1/8 end mill Sample Tool", file=file)
+                        print("T2 P2 Z0.1 D0.0625 ;1/16 end mill Sample Tool", file=file)
+                        print("T3 P3 Z1.273 D0.201 ;#7 tap drill Sample Tool", file=file)
+                        print("T4 P4 Z0 D2 ; 2 inch mill Sample Tool", file=file)
 
-                    file.close()
+                file.close()
 
             if self.warning_dialog(self._p.MESS_QUIT,False):
                 Gtk.main_quit()
@@ -1008,7 +988,8 @@ Discovery option requires the advanced options checked on this page."""%self._p.
         if result == Gtk.ResponseType.OK:
             filename = dialog.get_filename()
             dialog.destroy()
-            self.d.load(filename, self)
+            if self.d.load(filename, self) is False:
+                return True
             self.d._mesa0_configured = False
             self.d._mesa1_configured = False
             try:
@@ -3697,10 +3678,7 @@ Clicking 'existing custom program' will avoid this warning. "),False):
                         self.d._arcvpin = pin
                     elif self.d._arcvpin == pin:
                         self.d._arcvpin = None
-                    if self.d._arcvpin and self.d.frontend == _PD._QTPLASMAC:
-                        self.p.page_set_state('thcad', True)
-                    else:
-                        self.p.page_set_state('thcad', False)
+                    self.p.page_set_state('thcad', False)
                 # for mux encoder pins
                 elif widgetptype in(_PD.MXE0,_PD.MXE1):
                     #print"\nptype encoder"
@@ -4951,7 +4929,7 @@ Clicking 'existing custom program' will avoid this warning. "),False):
             self.widgets.centerembededgvcp.set_sensitive(True)
             self.widgets.sideembededgvcp.set_sensitive(False)
             self.widgets.standalonegvcp.set_sensitive(False)
-        elif self.d.frontend == _PD._GMOCCAPY or self.d.frontend == _PD._AXIS:
+        elif self.d.frontend == _PD._GMOCCAPY:
             self.widgets.sideembededgvcp.set_sensitive(True)
             self.widgets.centerembededgvcp.set_sensitive(True)
             self.widgets.standalonegvcp.set_sensitive(False)

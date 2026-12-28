@@ -1,6 +1,6 @@
 # Native AXIS removal boundaries
 
-This removal concerns the native **AXIS GUI**. Web was subsequently removed on 2026-10-08; the official UI belongs to `app/desktop/`. LinuxCNC interpreter, trajectory planning, real-time motion, HAL, drivers, and kinematics remain. In motion control, `axis` means a coordinate axis, not the removed UI.
+This removal concerns the native **AXIS GUI**. The official Vue/Electron UI belongs to `app/desktop/web/`. LinuxCNC interpreter, trajectory planning, real-time motion, HAL, drivers, and kinematics remain. In motion control, `axis` means a coordinate axis, not the removed UI.
 
 ## Removed
 
@@ -20,16 +20,16 @@ This removal concerns the native **AXIS GUI**. Web was subsequently removed on 2
 
 Shared Python control bindings moved unchanged, preserving command, status, error-channel, and positionlogger APIs. Existing bindings still contain OpenGL positionlogger and retain linking dependencies; this does not claim a graphics-library-free LinuxCNC build.
 
-QtVCP, Gmoccapy, Touchy, configuration wizards, and standalone diagnostics are other upstream programs, not AXIS's main UI, and were not removed. They are not included in Qt build artifacts. Shared Tk dependencies support these tools, not a hidden AXIS copy.
+QtVCP, QtPlasmaC, and their dedicated build and installation targets were removed. Gmoccapy, Touchy, configuration wizards, and standalone diagnostics retain their shared GTK and LinuxCNC support. They are not included in desktop build artifacts. Shared Tk dependencies support these tools, not a hidden AXIS copy.
 
 ## Legacy configuration and history
 
-Upstream INI/HAL configurations and manuals remain for control-engine development and UI reference. Configurations specifying `DISPLAY = axis`, including paths to axis/axis.py, exit before starting HAL, real-time components, or Task and explain that AXIS was removed. Old configurations are not automatically converted to Qt or another UI. Existing `send_to_axis` callbacks retain failure returns so pyngcgui prompts file saving rather than starting remote commands.
+Upstream INI/HAL configurations and manuals remain for control-engine development and UI reference. Configurations specifying `DISPLAY = axis`, including paths to axis/axis.py, exit before starting HAL, real-time components, or Task and explain that AXIS was removed. Old configurations are not automatically converted to the desktop UI. The retired AXIS send callback was removed from pyngcgui.
 
-Running the control engine requires an available control entry and corresponding configuration migration. Qt requires explicit independent controller service and machine-session configuration; see [Qt migration notes](qt-qml-migration.md).
+Running the control engine requires an available control entry and corresponding configuration migration. The desktop requires an explicit independent controller service and machine-session configuration; see [desktop requirements](../app/desktop/AGENTS.md).
 
-Qt assets belong to `app/desktop/qml/BetterCnc/Catalog/`. Historical Web design material remains in Git, with source links pinned before removal. AXIS mentions in history/translations do not mean it can still be built or installed.
+Desktop assets belong to `app/desktop/web/`. Historical frontend implementations remain in Git. AXIS mentions in history/translations do not mean it can still be built or installed.
 
 ## Verification
 
-Module CI source-checks cover AXIS removal boundaries, Makefile targets, and launcher rejection of legacy configurations. Qt, Python, Rust, and native modules have their own CI checks. Lightweight checks do not replace full native Linux builds, installation, and runtime acceptance.
+Module CI source-checks cover AXIS removal boundaries, Makefile targets, and launcher rejection of legacy configurations. TypeScript, Python, Rust, and native modules have their own CI checks. Lightweight checks do not replace full native Linux builds, installation, and runtime acceptance.

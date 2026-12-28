@@ -18,6 +18,12 @@ pub(super) async fn request(
     let local = match method {
         "workflow.start" => {
             let mut keys = vec!["transferId", "clearanceConfirmed", "machiningConfirmed"];
+            if p.get("powerOn").is_some() {
+                keys.push("powerOn");
+                if p["powerOn"] != true {
+                    return Err(Error::new("invalid_params", "powerOn must be true"));
+                }
+            }
             if p.get("disableBlockDelete").is_some() {
                 keys.push("disableBlockDelete");
                 if p["disableBlockDelete"] != true {

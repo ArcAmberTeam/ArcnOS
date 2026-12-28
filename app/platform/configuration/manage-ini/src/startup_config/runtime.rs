@@ -4,7 +4,8 @@ use crate::ini;
 use serde::{Deserialize, Serialize};
 use std::io;
 
-pub(super) const ENTRY: &str = "generated/runtime.json";
+pub(super) const ENTRY: &str = "generated/runtime.ini";
+pub(super) const ACTIVATED: &str = "[RUNTIME]\nINI = axis-5.ini\n";
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -21,12 +22,16 @@ pub(super) struct Verification {
 // BEGIN: RuntimeProfile
 impl Settings {
     // Acceptance must be a separate save against the exact reviewed configuration.
-    pub(super) fn require_reviewed_settings(&self, mut old: Self) -> io::Result<()> {
+    pub(super) fn require_reviewed_settings(
+        &self,
+        mut old: Self,
+        revision: &str,
+    ) -> io::Result<()> {
         if self.launcher.mode != "setup" {
             old.launcher.mode.clone_from(&self.launcher.mode);
             old.launcher.verification = self.launcher.verification.clone();
             require(
-                old.revision()? == self.revision()?,
+                old.revision()? == revision,
                 "请先在 setup 保存参数，核实后单独保存运行模式与验收结果",
             )?;
         }

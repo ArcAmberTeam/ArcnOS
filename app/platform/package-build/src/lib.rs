@@ -146,6 +146,22 @@ fn build() -> Result<()> {
         return Err("Complete the official package rename before building a local package".into());
     }
     let source = checkout()?;
+    if [
+        "cmake",
+        "cpack",
+        "make",
+        "g++",
+        "pkg-config",
+        "cargo",
+        "rustup",
+    ]
+    .iter()
+    .any(|tool| !Path::new("/usr/bin").join(tool).is_file())
+    {
+        return Err(
+            "Maintenance build requires cmake, build-essential, pkg-config and rustup".into(),
+        );
+    }
     let installed = process("/usr/bin/dpkg-query")
         .args(["-W", "-f=${Version}", "betterlinuxcnc"])
         .stdout(Stdio::piped())
@@ -290,6 +306,9 @@ pub fn run() -> Result<()> {
     }
     let words: Vec<_> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
+        ["git", ..] if !Path::new("/usr/bin/git").is_file() => {
+            Err("Maintenance checkout requires the optional git package".into())
+        }
         ["git", "clone"] | ["git", "clone", REPOSITORY] => execute(
             process("/usr/bin/git")
                 .args(["clone", "--", REPOSITORY])

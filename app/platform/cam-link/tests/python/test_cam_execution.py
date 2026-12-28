@@ -107,7 +107,7 @@ class CamExecutionNetworkTests(unittest.IsolatedAsyncioTestCase):
             body = await reader.readexactly(struct.unpack("!I", header[20:24])[0])
             return json.loads(body)
 
-    async def upload(self, connection, transfer):
+    async def upload(self, connection, transfer, **finish):
         body = b"G21\nG90\nM2\n"
         reply = await self.rpc(
             connection,
@@ -125,7 +125,29 @@ class CamExecutionNetworkTests(unittest.IsolatedAsyncioTestCase):
             "upload.chunk",
             {"offset": 0, "data": base64.b64encode(body).decode()},
         )
-        return await self.rpc(connection, "upload.finish", {})
+        return await self.rpc(connection, "upload.finish", finish)
+
+    async def test_confirmed_upload_powers_homes_runs_and_duplicate_only_reads(self):
+        self.module.status.task_state = self.module.STATE_OFF
+        self.module.status.enabled = False
+        connection = await self.connect()
+        transfer = str(uuid.uuid4())
+        confirmed = {"clearanceConfirmed": True, "machiningConfirmed": True}
+        receipt = (await self.upload(connection, transfer, **confirmed))["result"]
+        self.assertFalse(receipt["duplicate"])
+        self.assertEqual(receipt["job"]["transferId"], transfer)
+        self.assertEqual(self.module.calls, [("state", (self.module.STATE_ON,))])
+        for _ in range(60):
+            self.module.confirm()
+            if self.module.calls[-1][0] == "auto":
+                break
+            await asyncio.sleep(0.1)
+        names = [name for name, _ in self.module.calls]
+        self.assertLess(names.index("home"), names.index("program_open"))
+        self.assertLess(names.index("program_open"), names.index("auto"))
+        duplicate = (await self.upload(connection, transfer, **confirmed))["result"]
+        self.assertTrue(duplicate["duplicate"])
+        self.assertEqual(names, [name for name, _ in self.module.calls])
 
     async def test_cam_size_source_survives_unix_and_tcp_status_path(self):
         for axis in "XYZ":

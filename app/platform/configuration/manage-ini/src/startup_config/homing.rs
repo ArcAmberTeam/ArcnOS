@@ -62,6 +62,26 @@ impl Default for LimitInputs {
 }
 
 impl LimitInputs {
+    pub(super) fn from_ini(text: &str) -> io::Result<Self> {
+        let pin = |key| super::native::required(text, "LIMIT_INPUTS", key);
+        Ok(Self {
+            x_neg: pin("X_NEG")?,
+            x_pos: pin("X_POS")?,
+            y_neg: pin("Y_NEG")?,
+            y_pos: pin("Y_POS")?,
+            z_neg: pin("Z_NEG")?,
+            z_pos: pin("Z_POS")?,
+        })
+    }
+
+    pub(super) fn write_ini(&self, text: &mut String) {
+        text.push_str("\n[LIMIT_INPUTS]\n");
+        for (axis, neg, pos) in self.axes() {
+            let name = axis.to_ascii_uppercase();
+            text.push_str(&format!("{name}_NEG = {neg}\n{name}_POS = {pos}\n"));
+        }
+    }
+
     fn axes(&self) -> [(char, u8, u8); 3] {
         [
             ('x', self.x_neg, self.x_pos),
@@ -180,6 +200,28 @@ impl Profile {
 }
 
 impl ZFirst {
+    pub(super) fn from_ini(text: &str) -> io::Result<Option<Self>> {
+        let Some(profile) = ini::get(text, SECTION, "PROFILE") else {
+            return Ok(None);
+        };
+        require(profile == "zhulong-v2", "未知回零方案")?;
+        let planned = |key| super::native::optional(text, SECTION, key);
+        Ok(Some(Self {
+            xy_target_mm_s: planned("XY_SEARCH_TARGET_MM_S")?,
+            z_target_mm_s: planned("Z_SEARCH_TARGET_MM_S")?,
+            latch_target_mm_s: planned("LATCH_TARGET_MM_S")?,
+            xy_latch_target_mm_s: planned("XY_LATCH_TARGET_MM_S")?,
+            z_latch_target_mm_s: planned("Z_LATCH_TARGET_MM_S")?,
+            xy_retreat_mm: planned("XY_RETREAT_MM")?,
+            z_retreat_mm: planned("Z_RETREAT_MM")?,
+            xy_retreat_mm_s: planned("XY_RETREAT_MM_S")?,
+            z_retreat_mm_s: planned("Z_RETREAT_MM_S")?,
+            orbit_50_fixture: ini::get(text, SECTION, "ORBIT_50_FIXTURE").map(str::to_owned),
+            xy_search_mm_s: -number(text, "JOINT_0", "HOME_SEARCH_VEL")?,
+            z_search_mm_s: number(text, "JOINT_2", "HOME_SEARCH_VEL")?,
+        }))
+    }
+
     fn render(&self, text: &mut String) -> io::Result<()> {
         require(
             self.latch_target_mm_s.is_none()

@@ -45,6 +45,45 @@ impl Session {
                 params(&p, &[])?;
                 Ok(json!({"alive":true}))
             }
+            "upload.finish" if p.get("machiningConfirmed").is_some() => {
+                params(&p, &["clearanceConfirmed", "machiningConfirmed"])?;
+                if p["clearanceConfirmed"] != true || p["machiningConfirmed"] != true {
+                    return Err(Error::new(
+                        "invalid_params",
+                        "confirm clearance and machining setup",
+                    ));
+                }
+                if !service.options.auto_run {
+                    return Err(Error::new("auto_run_disabled", "CAM execution is disabled"));
+                }
+                let mut receipt = self
+                    .transfer
+                    .request(&service.inbox, method, json!({}))
+                    .await?;
+                let id = receipt["transferId"].clone();
+                let job = if receipt["duplicate"] == false {
+                    let mut workflow = p;
+                    workflow["transferId"] = id;
+                    workflow["powerOn"] = json!(true);
+                    wf_transhoming::request(
+                        &service.options,
+                        &service.inbox,
+                        "workflow.start",
+                        workflow,
+                    )
+                    .await?
+                } else {
+                    wf_transhoming::request(
+                        &service.options,
+                        &service.inbox,
+                        "workflow.status",
+                        json!({"transferId": id}),
+                    )
+                    .await?
+                };
+                receipt["job"] = job["job"].clone();
+                Ok(receipt)
+            }
             "upload.begin" | "upload.chunk" | "upload.finish" | "upload.abort"
             | "upload.receipt" => self.transfer.request(&service.inbox, method, p).await,
             "home.start" | "home.status" | "home.cancel" => {

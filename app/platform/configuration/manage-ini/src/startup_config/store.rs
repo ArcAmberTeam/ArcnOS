@@ -1,7 +1,8 @@
-//! Keep the JSON documents and all derived files in a single directory generation.
-use super::{require, Launcher, Settings, LAYOUTS};
+//! Publish one validated generation of native INI and HAL files at a time.
+use super::{machine_present, native, require, runtime, Launcher, Settings, LAYOUTS};
 use crate::configuration;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -10,84 +11,150 @@ use std::{
     path::Path,
 };
 
-fn read<T: DeserializeOwned>(root: &Path, name: &str) -> io::Result<T> {
-    let data = configuration::load(&root.join(name))?;
-    Ok(serde_json::from_str(&data.content)?)
+pub(super) type Files = BTreeMap<String, String>;
+
+pub(super) struct Snapshot {
+    pub settings: Settings,
+    pub revision: String,
+    pub original: Files,
 }
 
-fn encode(data: &impl Serialize) -> io::Result<String> {
-    Ok(serde_json::to_string_pretty(data)? + "\n")
+pub(super) fn digest(files: &Files) -> String {
+    let mut hash = Sha256::new();
+    for (name, contents) in files {
+        hash.update(name.as_bytes());
+        hash.update([0]);
+        hash.update(contents.as_bytes());
+        hash.update([0]);
+    }
+    format!("{:x}", hash.finalize())
+}
+
+fn read(root: &Path, name: &str) -> io::Result<String> {
+    Ok(configuration::load(&root.join(name))?.content)
+}
+
+//--------//
+// BEGIN: LegacyImport
+fn legacy<T: DeserializeOwned>(root: &Path, name: &str, original: &mut Files) -> io::Result<T> {
+    // Compare the precise bytes we parsed against the source after backup.
+    let text = read(root, name)?;
+    let document = serde_json::from_str(&text)?;
+    original.insert(name.into(), text);
+    Ok(document)
+}
+
+fn import(root: &Path, defaults: &Path) -> io::Result<(Settings, Files)> {
+    let mut original = Files::new();
+    let mut entry: serde_json::Value = legacy(root, "launcher.json", &mut original)?;
+    let missing_policy = entry.get("estop").is_none();
+    if missing_policy {
+        require(
+            entry.is_object()
+                && fs::symlink_metadata(root.join(super::estop::FILE))
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound),
+            "急停配置引用缺失，请检查原配置",
+        )?;
+        entry["estop"] = super::estop::FILE.into();
+    }
+    let launcher: Launcher = serde_json::from_value(entry)?;
+    launcher.validate()?;
+    let mut axes = BTreeMap::new();
+    for (axis, name) in &launcher.axis_files {
+        axes.insert(axis.clone(), legacy(root, name, &mut original)?);
+    }
+    let settings = Settings {
+        axes,
+        motors: legacy(root, &launcher.motors, &mut original)?,
+        mesa: legacy(root, &launcher.mesa, &mut original)?,
+        estop: if missing_policy {
+            super::estop::EStop::from_ini(&read(defaults, native::ENTRY)?)?
+        } else {
+            legacy(root, &launcher.estop, &mut original)?
+        },
+        launcher,
+    };
+    settings.validate_layout()?;
+    // Never activate edited or unreviewed wiring during an upgrade.
+    for (&count, profile) in &settings.launcher.profiles {
+        let expected = settings.render(count)?;
+        for (name, text) in [(&profile.ini, expected.ini), (&profile.hal, expected.hal)] {
+            let old = read(root, name)?;
+            require(old == text, "原有 INI 或 HAL 与配置不一致，已取消迁移")?;
+            original.insert(name.clone(), old);
+        }
+    }
+    if settings.launcher.mode != "setup" {
+        let name = "generated/runtime.json";
+        let old = read(root, name)?;
+        require(
+            !missing_policy
+                && serde_json::from_str::<serde_json::Value>(&old)?
+                    == serde_json::json!({"ini":"axis-5.ini"}),
+            "旧运行入口无效",
+        )?;
+        original.insert(name.into(), old);
+    }
+    check_tree(root, &original)?;
+    Ok((settings, original))
 }
 
 pub(super) fn initialize(root: &Path, defaults: &Path) -> io::Result<()> {
     match fs::symlink_metadata(root) {
         Ok(_) => {
-            let mut entry: serde_json::Value = read(root, "launcher.json")?;
-            if entry.get("estop").is_some() {
-                Settings::load(root)?;
-                return Ok(());
+            configuration::trusted(root)?;
+            if root.join(native::ENTRY).try_exists()? {
+                return Settings::load(root).map(|_| ());
             }
-            // An older setup tree has neither reference nor file. Do not silently
-            // replace a missing, damaged or unreferenced external stop policy.
-            require(
-                entry.is_object()
-                    && fs::symlink_metadata(root.join(super::estop::FILE))
-                        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound),
-                "急停配置引用缺失，请检查原配置",
-            )?;
             configuration::stopped()?;
-            entry["estop"] = super::estop::FILE.into();
-            let launcher: Launcher = serde_json::from_value(entry)?;
-            let settings = Settings::load_parts(root, launcher, defaults)?;
-            let mut files = settings.files()?;
-            files.remove(super::estop::FILE);
-            check_tree(root, &files)?;
-            // Keep all existing axis settings and generated artifacts byte-for-byte.
-            for (path, text) in &mut files {
-                if path != "launcher.json" {
-                    *text = configuration::load(&root.join(path))?.content;
-                }
-            }
-            files.insert(super::estop::FILE.into(), encode(&settings.estop)?);
-            publish_files(root, files, true)
+            let (settings, original) = import(root, defaults)?;
+            configuration::backup_stopped()?;
+            publish(root, &settings.files()?, Some(&original))
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             configuration::trusted(
                 root.parent()
-                    .ok_or_else(|| io::Error::other("Missing configuration parent"))?,
+                    .ok_or_else(|| io::Error::other("Missing setup parent"))?,
             )?;
-            Settings::load(defaults)?.publish(root, false)
+            let settings =
+                Settings::from_ini(&read(defaults, native::ENTRY)?, |name| read(defaults, name))?;
+            require(settings.launcher.mode == "setup", "初始配置必须为离线模式")?;
+            publish(root, &settings.files()?, None)
         }
         Err(e) => Err(e),
     }
 }
+// END: LegacyImport
+//--------//
 
 //--------//
 // BEGIN: ConfigurationTransaction
 impl Settings {
     pub(super) fn load(root: &Path) -> io::Result<Self> {
-        let launcher: Launcher = read(root, "launcher.json")?;
-        Self::load_parts(root, launcher, root)
+        Ok(Self::snapshot(root, false)?.settings)
     }
 
-    fn load_parts(root: &Path, launcher: Launcher, estop_dir: &Path) -> io::Result<Self> {
-        launcher.validate()?;
-        let mut axes = BTreeMap::new();
-        for (axis, name) in &launcher.axis_files {
-            axes.insert(axis.clone(), read(root, name)?);
+    pub(super) fn snapshot(root: &Path, allow_revocation: bool) -> io::Result<Snapshot> {
+        let boot = read(root, native::ENTRY)?;
+        let settings = Self::from_ini(&boot, |name| read(root, name))?;
+        let mut files = settings.files()?;
+        check_tree(root, &files)?;
+        let revision = digest(&files);
+        // A damaged HAL must block startup, but the operator must still be able
+        // to revoke a previous commissioning decision and return to setup.
+        for (name, expected) in &mut files {
+            let current = read(root, name)?;
+            if allow_revocation && settings.launcher.mode != "setup" && name.ends_with(".hal") {
+                *expected = current;
+            } else {
+                require(current == *expected, "启动 INI 或 HAL 已改变，请检查配置")?;
+            }
         }
-        let settings = Self {
-            axes,
-            motors: read(root, &launcher.motors)?,
-            mesa: read(root, &launcher.mesa)?,
-            estop: read(estop_dir, &launcher.estop)?,
-            launcher,
-        };
-        settings.validate_layout()?;
-        for (count, _) in LAYOUTS {
-            settings.render(count)?;
-        }
-        Ok(settings)
+        Ok(Snapshot {
+            settings,
+            revision,
+            original: files,
+        })
     }
 
     pub(super) fn validate_layout(&self) -> io::Result<()> {
@@ -121,63 +188,37 @@ impl Settings {
         Ok(())
     }
 
-    fn files(&self) -> io::Result<BTreeMap<String, String>> {
+    pub(super) fn files(&self) -> io::Result<Files> {
         self.validate_layout()?;
-        let mut files = BTreeMap::from([
-            ("launcher.json".into(), encode(&self.launcher)?),
-            (self.launcher.mesa.clone(), encode(&self.mesa)?),
-            (self.launcher.estop.clone(), encode(&self.estop)?),
-            (self.launcher.motors.clone(), encode(&self.motors)?),
-        ]);
-        for (axis, path) in &self.launcher.axis_files {
-            files.insert(path.clone(), encode(&self.axes[axis])?);
-        }
+        let mut files = Files::new();
         for (&count, profile) in &self.launcher.profiles {
-            let output = self.render(count)?;
+            let mut output = self.render(count)?;
+            self.complete_ini(count, &mut output.ini)?;
             files.insert(profile.ini.clone(), output.ini);
             files.insert(profile.hal.clone(), output.hal);
         }
         if self.launcher.mode != "setup" {
-            files.insert(
-                super::runtime::ENTRY.into(),
-                encode(&serde_json::json!({"ini":"axis-5.ini"}))?,
-            );
+            files.insert(runtime::ENTRY.into(), runtime::ACTIVATED.into());
         }
+        files.insert(native::ENTRY.into(), self.launcher_ini(&digest(&files)));
         Ok(files)
-    }
-
-    pub(super) fn verify_runtime(&self, root: &Path) -> io::Result<()> {
-        if self.launcher.mode == "setup" {
-            return require(
-                !root.join(super::runtime::ENTRY).try_exists()?,
-                "离线配置中存在运行入口",
-            );
-        }
-        let files = self.files()?;
-        check_tree(root, &files)?;
-        for (name, expected) in files {
-            if name.starts_with("generated/") {
-                require(
-                    configuration::load(&root.join(name))?.content == expected,
-                    "运行配置与 JSON 不一致，拒绝启动",
-                )?;
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn publish(&self, root: &Path, replace: bool) -> io::Result<()> {
-        let files = self.files()?;
-        if replace {
-            check_tree(root, &Self::load(root)?.files()?)?;
-        }
-        publish_files(root, files, replace)
     }
 }
 // END: ConfigurationTransaction
 //--------//
 
-fn publish_files(root: &Path, files: BTreeMap<String, String>, replace: bool) -> io::Result<()> {
+fn verify_files(root: &Path, files: &Files) -> io::Result<()> {
+    check_tree(root, files)?;
+    for (name, text) in files {
+        require(read(root, name)? == *text, "INI 或 HAL 与已验收配置不一致")?;
+    }
+    Ok(())
+}
+
+pub(super) fn publish(root: &Path, files: &Files, original: Option<&Files>) -> io::Result<()> {
+    // A save must be lossless even with unassigned drives and capped jog speeds.
+    let decoded = Settings::from_ini(&files[native::ENTRY], |name| Ok(files[name].clone()))?;
+    require(decoded.files()? == *files, "轴配置无法无损回读，未写入")?;
     let parent = root
         .parent()
         .ok_or_else(|| io::Error::other("Missing setup parent"))?;
@@ -185,30 +226,38 @@ fn publish_files(root: &Path, files: BTreeMap<String, String>, replace: bool) ->
         .prefix(".startup-")
         .tempdir_in(parent)?;
     let dir = stage.path();
-    for sub in ["axes", "generated"] {
-        fs::create_dir(dir.join(sub))?;
-    }
+    fs::create_dir(dir.join("generated"))?;
     for (path, text) in files {
         let mut file = fs::File::create_new(dir.join(path))?;
         file.write_all(text.as_bytes())?;
         file.set_permissions(fs::Permissions::from_mode(0o644))?;
         file.sync_all()?;
     }
-    for sub in ["axes", "generated", ""] {
+    for sub in ["generated", ""] {
         let folder = fs::File::open(dir.join(sub))?;
         folder.set_permissions(fs::Permissions::from_mode(0o755))?;
         folder.sync_all()?;
     }
-    publish_directory(dir, root, replace)?;
+    verify_files(dir, files)?;
+    if let Some(previous) = original {
+        verify_files(root, previous)?;
+        configuration::stopped()?;
+    }
+    require(!machine_present()?, "机床配置已改变，未写入")?;
+    publish_directory(dir, root, original.is_some())?;
     fs::File::open(parent)?.sync_all()
 }
 
 fn check_tree(root: &Path, files: &BTreeMap<String, String>) -> io::Result<()> {
     let mut expected: BTreeSet<_> = files.keys().map(|name| root.join(name)).collect();
-    for sub in ["axes", "generated"] {
+    let mut folders = vec!["", "generated"];
+    if files.contains_key("launcher.json") {
+        folders.push("axes");
+    }
+    for sub in &folders[1..] {
         expected.insert(root.join(sub));
     }
-    for sub in ["", "axes", "generated"] {
+    for sub in folders {
         let dir = root.join(sub);
         configuration::trusted(&dir)?;
         for entry in fs::read_dir(&dir)? {

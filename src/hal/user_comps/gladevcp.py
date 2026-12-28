@@ -48,7 +48,7 @@ import signal
 # Set up the base logger
 #   We have do do this before importing other modules because on import
 #   they set up their own loggers as children of the base logger.
-from qtvcp import logger
+import linuxcnc_logger as logger
 LOG = logger.initBaseLogger('GladeVCP', log_file=None, log_level=logger.INFO)
 
 import gladevcp.makepins
@@ -236,7 +236,6 @@ def main():
 
     # This option puts the gladevcp panel into a plug and pushed the plug's
     # X window id number to standard output - so it can be reparented exterally
-    # it also forwards events to qtvcp
     if opts.push_XID:
         if not opts.debug:
             # suppress warnings when x window closes
@@ -245,12 +244,8 @@ def main():
         # program without even the atexit handler given a chance
         Gdk.error_trap_push()
 
-        forward = os.environ.get('QTVCP_FORWARD_EVENTS_TO', None)
-        if forward:
-            xembed.keyboard_forward(window, forward)
 
     # This option reparents gladevcp in a given X window id.
-    # it also forwards keyboard events from gladevcp to AXIS
     if opts.parent:
         if not opts.debug:
             # suppress warnings when x window closes
@@ -261,9 +256,6 @@ def main():
 
         window = xembed.reparent(window, opts.parent)
 
-        forward = os.environ.get('AXIS_FORWARD_EVENTS_TO', None)
-        if forward:
-            xembed.keyboard_forward(window, forward)
 
     window.connect("destroy", on_window_destroy)
     window.show()

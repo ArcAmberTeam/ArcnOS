@@ -113,7 +113,7 @@ def verify_sudo_access(helper, maintenance_password):
 
     record = Path("/var/lib/betterlinuxcnc/cnc-admin-enrollment")
     include = Path("/etc/sudoers.d/betterlinuxcnc-cnc-admin")
-    setup = Path("/etc/betterlinuxcnc/startup-configuration/launcher.json")
+    setup = Path("/etc/betterlinuxcnc/startup-configuration/launcher.ini")
     if include.exists() or include.is_symlink():
         raise RuntimeError("Unexpected administrator policy on test runner")
 
@@ -152,7 +152,7 @@ def verify_sudo_access(helper, maintenance_password):
         # Debian's offline desktop has the standard include directory and
         # no direct appliance policy. Only explicit authenticated setup may link it.
         setup.parent.mkdir(mode=0o755)
-        setup.write_text('{"schema_version":1,"mode":"setup"}\n')
+        setup.write_text("[STARTUP]\nVERSION = 2\nMODE = setup\n")
         if not any(s.strip() in ("@includedir /etc/sudoers.d", "#includedir /etc/sudoers.d")
                    for s in sudoers.read_text().splitlines()):
             with sudoers.open("ab") as stream:

@@ -1,6 +1,6 @@
 //! Machine-owned axis presets and the bounded operator parameter protocol.
-use crate::{configuration, ini};
-use serde::{Deserialize, Serialize};
+use crate::{axis_wire, configuration, ini};
+use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     fs,
@@ -26,7 +26,7 @@ pub(super) enum Request {
     },
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Edit {
     revision: String,
@@ -105,6 +105,16 @@ fn number(raw: &str) -> io::Result<f64> {
         .ok()
         .filter(|n| n.is_finite())
         .ok_or_else(|| io::Error::other("参数需要有限数值"))
+}
+
+// Check the expanded decimal representation before publishing a value that
+// cannot be reopened by the parameter form (e.g. a short exponent input).
+fn decimal(value: f64) -> io::Result<String> {
+    let text = value.to_string();
+    if !value.is_finite() || text.len() > 64 {
+        return Err(io::Error::other("轴参数超出可保存的数值范围"));
+    }
+    Ok(text)
 }
 
 pub(super) const FIELDS: &[&str] = &[
@@ -198,7 +208,7 @@ pub(super) fn values(text: &str, count: u8) -> io::Result<Values> {
             };
             let n = number(raw)?;
             let value = match *field {
-                "maxFeed" => (n * 60.0).to_string(),
+                "maxFeed" => decimal(n * 60.0)?,
                 "scale" => n.abs().to_string(),
                 "direction" => if n < 0.0 { "negative" } else { "positive" }.into(),
                 _ => raw.into(),
@@ -264,6 +274,10 @@ pub(super) fn edit(text: &str, count: u8, changes: &Values) -> io::Result<String
         }
         if field == "maxFeed" {
             n /= 60.0;
+            if n == 0.0 {
+                return Err(io::Error::other("换算后最大速度必须大于零"));
+            }
+            decimal(n * 60.0)?;
         }
         if model == "trivkins" && matches!(field, "maxFeed" | "acceleration") {
             let limit = if field == "maxFeed" {
@@ -279,7 +293,7 @@ pub(super) fn edit(text: &str, count: u8, changes: &Values) -> io::Result<String
                 }
             }
         }
-        let value = n.to_string();
+        let value = decimal(n)?;
         content = ini::set(&content, &section, &key, &value)?;
         if model == "trivkins"
             && (matches!(field, "maxFeed" | "acceleration")
@@ -483,7 +497,7 @@ fn checked(
     let mut content = doc.content.clone();
     for (name, value) in &request.changes {
         if let Some(key) = geometry.get(name) {
-            content = ini::set(&content, "RTCP", key, &number(value)?.to_string())?;
+            content = ini::set(&content, "RTCP", key, &decimal(number(value)?)?)?;
         } else {
             motion.insert(name.clone(), value.clone());
         }
@@ -492,6 +506,7 @@ fn checked(
 }
 
 fn save_active(count: u8, change: &Edit) -> io::Result<()> {
+    let request = axis_wire::save(count, &change.revision, &change.changes)?;
     let mut child = Command::new("/usr/bin/betterlinuxcnc-updater")
         .args(["axis-maintenance", &count.to_string(), "--parameters"])
         .env_clear()
@@ -505,7 +520,7 @@ fn save_active(count: u8, change: &Edit) -> io::Result<()> {
         .stdin
         .take()
         .ok_or_else(|| io::Error::other("无法发送轴参数"))?;
-    serde_json::to_writer(&mut pipe, change)?;
+    pipe.write_all(request.as_bytes())?;
     drop(pipe);
     let result = child.wait_with_output()?;
     if !result.status.success() {
@@ -556,7 +571,7 @@ fn operator_request() -> io::Result<Request> {
     Ok(serde_json::from_slice(&input(16384)?)?)
 }
 
-pub(super) fn installed_profile(request: Request) -> io::Result<serde_json::Value> {
+pub(super) fn installed_profile(request: Request) -> io::Result<axis_wire::Document> {
     let count = match &request {
         Request::Read { count } | Request::Save { count, .. } => *count,
     };
@@ -588,7 +603,10 @@ pub(super) fn installed_profile(request: Request) -> io::Result<serde_json::Valu
     }
     let mut fields = values(&doc.content, count)?;
     read_wiring(&doc.content, profile_hal(&path), count, &mut fields)?;
-    Ok(serde_json::json!({"revision":doc.revision, "values":fields}))
+    Ok(axis_wire::Document {
+        revision: doc.revision,
+        values: fields,
+    })
 }
 
 fn command(args: &[String]) -> io::Result<()> {
@@ -596,6 +614,7 @@ fn command(args: &[String]) -> io::Result<()> {
         [op] if op == "axis-parameters" => {
             let reply = operator_request()
                 .and_then(installed_profile)
+                .map(|doc| serde_json::json!(doc))
                 .unwrap_or_else(|e| serde_json::json!({"error":e.to_string()}));
             serde_json::to_writer(io::stdout(), &reply)?;
         }
@@ -645,7 +664,19 @@ fn command(args: &[String]) -> io::Result<()> {
                         return Err(io::Error::other("当前轴方案已改变，请重新选择"));
                     }
                     let (_, doc) = profile(count)?;
-                    let change: Edit = serde_json::from_slice(&input(16384)?)?;
+                    let bytes = input(16384)?;
+                    let change = if bytes.starts_with(b"{") {
+                        serde_json::from_slice(&bytes)?
+                    } else {
+                        match axis_wire::parse(&bytes)? {
+                            Request::Save {
+                                count: requested,
+                                revision,
+                                changes,
+                            } if requested == count => Edit { revision, changes },
+                            _ => return Err(io::Error::other("参数与维护方案不一致")),
+                        }
+                    };
                     let text = checked(profile_hal(&path), &doc, count, &change)?;
                     if op == "commit-parameters" {
                         configuration::replace(&path, &text, &path)?;
@@ -757,6 +788,9 @@ mod tests {
         for (key, value) in [
             ("X.min", "150"),
             ("X.maxFeed", "NaN"),
+            ("X.maxFeed", "5e-324"),
+            ("X.maxFeed", "1e64"),
+            ("X.scale", "1e-100"),
             ("X.scale", "0"),
             ("A.max", "40"),
             ("X.drive", "3"),
