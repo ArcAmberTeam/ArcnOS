@@ -1,4 +1,4 @@
-//! Fixed JSON documents exposed to PA. A name is never treated as an OS path.
+//! Compatibility views for PA. The named documents are built in memory from INI.
 use super::{require, Settings};
 use crate::configuration::Document;
 use serde::{Deserialize, Serialize};
@@ -44,13 +44,20 @@ pub(crate) enum Edit {
     },
 }
 
-// Published setup files are world-readable. Browsing them needs no access to
-// the privileged socket and never reads a commissioned machine profile.
+// Browsing a virtual document needs no privileged socket or machine access.
 #[cfg(target_os = "linux")]
 pub(crate) fn browse(name: &str) -> io::Result<Document> {
     let target = resolve(name).ok_or_else(|| io::Error::other("未知启动配置文件"))?;
     require(!super::machine_present()?, "已有正式机床配置")?;
-    crate::configuration::load(&Path::new(super::ROOT).join(target))
+    let root = Path::new(super::ROOT);
+    let mut snapshot = Settings::snapshot(root, false)?;
+    snapshot.settings.document(
+        Edit::ReadJson {
+            target: target.into(),
+        },
+        root,
+        snapshot.revision,
+    )
 }
 
 pub(crate) fn exchange(request: Edit) -> io::Result<Document> {
@@ -109,13 +116,17 @@ impl Settings {
         Ok(())
     }
 
-    pub(super) fn document(&mut self, edit: Edit, root: &Path) -> io::Result<Document> {
+    pub(super) fn document(
+        &mut self,
+        edit: Edit,
+        root: &Path,
+        before: String,
+    ) -> io::Result<Document> {
         let target = match &edit {
             Edit::ReadJson { target } | Edit::SaveJson { target, .. } => {
                 resolve(target).ok_or_else(|| io::Error::other("未知启动配置文件"))?
             }
         };
-        let before = self.revision()?;
         let revision = match edit {
             Edit::ReadJson { .. } => before,
             Edit::SaveJson {

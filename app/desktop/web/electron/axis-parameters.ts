@@ -1,14 +1,11 @@
 // Transport for the local Rust axis parameter service.
-import { createConnection } from 'node:net'
-import type { AxisParameterDocument } from '../bridge.js'
+import net from 'node:net'
+import { decodeAxisReply, encodeAxisRequest, type AxisParameterDocument, type AxisParameterEdit } from '../bridge.js'
 
-export async function axisParameters(count: unknown, edit?: { revision: unknown; changes: unknown }): Promise<AxisParameterDocument> {
-  if (count !== 3 && count !== 4 && count !== 5) throw new Error('无效轴方案')
-  const request = edit ? { operation: 'save', count, ...edit } : { operation: 'read', count }
-  const input = JSON.stringify(request)
-  if (Buffer.byteLength(input) > 16384) throw new Error('轴参数请求过大')
+export async function axisParameters(count: unknown, edit?: AxisParameterEdit): Promise<AxisParameterDocument> {
+  const input = encodeAxisRequest(count, edit)
   return new Promise((resolve, reject) => {
-    const socket = createConnection({ path: '/run/betterlinuxcnc-startup-config.sock', allowHalfOpen: true })
+    const socket = net.createConnection({ path: '/run/betterlinuxcnc-startup-config.sock', allowHalfOpen: true })
     const chunks: Buffer[] = []
     let size = 0
     socket.setTimeout(360000, () => socket.destroy(new Error('轴配置服务超时，请刷新状态')))
@@ -21,12 +18,7 @@ export async function axisParameters(count: unknown, edit?: { revision: unknown;
     socket.once('error', error => reject(new Error('无法访问本机轴配置服务 · ' + error.message)))
     socket.once('end', () => {
       try {
-        const doc = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-        if (typeof doc?.error === 'string') throw new Error(doc.error)
-        if (typeof doc?.revision !== 'string' || !/^[a-f0-9]{64}$/.test(doc.revision)
-          || !doc.values || typeof doc.values !== 'object' || Array.isArray(doc.values)
-          || !Object.values(doc.values).every(v => typeof v === 'string')) throw new Error('轴配置服务响应无效')
-        resolve(doc)
+        resolve(decodeAxisReply(Buffer.concat(chunks).toString('utf8'), count))
       } catch (err) { reject(err) }
     })
   })

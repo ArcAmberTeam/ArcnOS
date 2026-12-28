@@ -312,7 +312,7 @@ class InstallationTests(unittest.TestCase):
             )
             self.assertEqual(
                 parser["Unit"]["ConditionFileNotEmpty"],
-                "|/etc/betterlinuxcnc/startup-configuration/generated/runtime.json",
+                "|/etc/betterlinuxcnc/startup-configuration/generated/runtime.ini",
             )
             self.assertIn("SIGKILL", parser["Service"]["RestartPreventExitStatus"])
             self.assertIn("78", parser["Service"]["RestartPreventExitStatus"])

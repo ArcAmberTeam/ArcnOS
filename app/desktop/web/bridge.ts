@@ -24,6 +24,52 @@ export interface AxisProfileStatus {
   operation: AxisOperation | null
 }
 export interface AxisParameterDocument { revision: string; values: Record<string, string> }
+//--------//
+// BEGIN: AxisParameterProtocol
+export type AxisParameterEdit = { revision: unknown; changes: unknown }
+const revisionPattern = /^[a-f0-9]{64}$/
+const fieldPattern = /^[A-Za-z0-9._-]{1,64}$/
+const valuePattern = /^[A-Za-z0-9._+-]{0,64}$/
+
+// One bounded request per socket. Empty field values explicitly clear optional settings.
+export function encodeAxisRequest(count: unknown, edit?: AxisParameterEdit) {
+  if (count !== 3 && count !== 4 && count !== 5) throw new Error('无效轴方案')
+  if (!edit) return `read ${count}\n.\n`
+  if (typeof edit.revision !== 'string' || !revisionPattern.test(edit.revision)
+    || !edit.changes || typeof edit.changes !== 'object' || Array.isArray(edit.changes))
+    throw new Error('无效轴参数请求')
+  let input = `save ${count} ${edit.revision}\n`
+  for (const [name, value] of Object.entries(edit.changes)) {
+    if (!fieldPattern.test(name) || typeof value !== 'string' || !valuePattern.test(value))
+      throw new Error('无效轴参数')
+    input += `${name}=${value}\n`
+    if (input.length + 2 > 16384) throw new Error('轴参数请求过大')
+  }
+  return input + '.\n'
+}
+
+export function decodeAxisReply(input: string, count: unknown): AxisParameterDocument {
+  const invalid = new Error('轴配置服务响应无效')
+  if (!input.endsWith('\n.\n')) throw invalid
+  const [header, ...entries] = input.slice(0, -3).split('\n')
+  if (header.startsWith('error ') && !entries.length) throw new Error(header.slice(6))
+  const revision = header.slice(3)
+  if (!header.startsWith('ok ') || !revisionPattern.test(revision)) throw invalid
+  const values: Record<string, string> = Object.create(null)
+  for (const entry of entries) {
+    const index = entry.indexOf('=')
+    const name = entry.slice(0, index), value = entry.slice(index + 1)
+    if (index < 1 || !fieldPattern.test(name) || !valuePattern.test(value) || Object.hasOwn(values, name)) throw invalid
+    values[name] = value
+  }
+  if ((count !== 3 && count !== 4 && count !== 5) || !values.model
+    || (values.axes !== profileLayouts[count] && !(count === 5 && values.axes === 'XYZBC'))) throw invalid
+  return { revision, values }
+}
+
+// END: AxisParameterProtocol
+//--------//
+
 export interface AxisProfileBridge {
   read(count: AxisCount): Promise<AxisParameterDocument>
   save(count: AxisCount, revision: string, changes: Record<string, string>): Promise<AxisParameterDocument>

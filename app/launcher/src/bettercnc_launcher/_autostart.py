@@ -11,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
-GENERATED = Path("/etc/betterlinuxcnc/startup-configuration/generated/runtime.json")
+GENERATED = Path("/etc/betterlinuxcnc/startup-configuration/generated/runtime.ini")
 
 
 def _generation():
