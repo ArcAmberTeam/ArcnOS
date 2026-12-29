@@ -9,6 +9,7 @@ export class ModelViewport {
   private renderer = new Worker(new URL('./model.worker.ts', import.meta.url), { type: 'module' })
   private busy = false
   private dirty = false
+  private cpuOnly = false
   private timeout?: number
   private cancelLoad?: () => void
   private observer?: ResizeObserver
@@ -40,15 +41,35 @@ export class ModelViewport {
       this.timeout = window.setTimeout(() => fail('模型解析超时'), 30000)
       this.renderer.onerror = () => fail('无法加载三维预览')
       this.renderer.onmessage = ({ data }) => {
-        if (this.disposed) return
-        clearTimeout(this.timeout)
+        const image: ImageData | ImageBitmap = data.image
+        if (this.disposed) {
+          if (image instanceof ImageBitmap) image.close()
+          return
+        }
         if (data.error) return fail(data.error)
-        const image: ImageData = data.image
-        const context = this.canvas.getContext('2d')
-        if (!context) return fail('画布不可用')
-        this.canvas.width = image.width
-        this.canvas.height = image.height
-        context.putImageData(image, 0, 0)
+        try {
+          const context = this.canvas.getContext('2d')
+          if (!context) return fail('画布不可用')
+          if (this.canvas.width !== image.width) this.canvas.width = image.width
+          if (this.canvas.height !== image.height) this.canvas.height = image.height
+          if (image instanceof ImageBitmap) {
+            context.clearRect(0, 0, image.width, image.height)
+            context.drawImage(image, 0, 0)
+          } else context.putImageData(image, 0, 0)
+        } catch {
+          // A driver can produce a bitmap that the compositor cannot import.
+          // The worker still owns the mesh, so retry without parsing it again.
+          if (image instanceof ImageBitmap && !this.cpuOnly) {
+            this.cpuOnly = true
+            this.busy = false
+            this.draw()
+            return
+          }
+          return fail('无法显示模型预览')
+        } finally {
+          if (image instanceof ImageBitmap) image.close()
+        }
+        clearTimeout(this.timeout)
         this.busy = false
         this.cancelLoad = undefined
         resolve()
@@ -76,7 +97,7 @@ export class ModelViewport {
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
     const matrix = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).toArray()
-    this.renderer.postMessage({ ...input, width, height, matrix }, input ? [input.bytes] : [])
+    this.renderer.postMessage({ ...input, width, height, matrix, cpuOnly: this.cpuOnly }, input ? [input.bytes] : [])
   }
 
   dispose() {

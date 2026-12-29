@@ -1,7 +1,7 @@
 import { Matrix4, Vector3, type BufferGeometry } from 'three'
 
-// Kiosk sessions disable GPU acceleration. Rasterize the Three.js camera projection
-// off the UI thread with a depth buffer, including occlusion on concave parts.
+// Rasterize the Three.js camera projection off the UI thread. The depth buffer
+// handles occlusion on concave parts independently of Electron's compositor.
 export function drawMesh(geometry: BufferGeometry, projection: Matrix4, width: number, height: number) {
   const viewport = new Matrix4().makeScale(width / 2, -height / 2, 1)
     .setPosition(width / 2, height / 2, 0).multiply(projection)

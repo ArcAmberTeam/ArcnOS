@@ -5,6 +5,29 @@ import { mkdtemp, chmod, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+test('Linux kiosk and startup windows use the normal Electron acceleration policy', async () => {
+  test.skip(process.platform !== 'linux')
+  const acceleration = async (args: string[], kiosk = '0') => {
+    const folder = await mkdtemp(join(tmpdir(), 'cnc-display-'))
+    const desktop = await _electron.launch({
+      args: ['--no-sandbox', 'tests/acceleration.mjs', '--user-data-dir=' + folder, ...args],
+      env: { ...process.env, BETTERCNC_KIOSK: kiosk },
+    })
+    try {
+      await desktop.firstWindow()
+      expect(await desktop.evaluate(({ app }) => ({
+        disabledByApp: app.commandLine.hasSwitch('test-acceleration-disabled'),
+        disabledByFlag: app.commandLine.hasSwitch('disable-gpu'),
+      }))).toEqual({ disabledByApp: false, disabledByFlag: false })
+    } finally {
+      await desktop.close()
+      await rm(folder, { recursive: true, force: true })
+    }
+  }
+  await acceleration(['--desktop-preview'], '1')
+  await acceleration(['--kiosk-status'])
+})
+
 test('sandboxed desktop bridge sends real framed requests and stops on release and blur', async () => {
   const folder = await mkdtemp(join(tmpdir(), 'cnc-desktop-'))
   const socketPath = join(folder, 'control.sock')
@@ -72,7 +95,7 @@ test('sandboxed desktop bridge sends real framed requests and stops on release a
     })
     const page = await desktop.firstWindow()
     if (process.platform === 'linux') {
-      expect(await desktop.evaluate(({ app }) => app.isHardwareAccelerationEnabled())).toBe(false)
+      expect(await desktop.evaluate(({ app }) => app.commandLine.hasSwitch('disable-gpu'))).toBe(false)
       await expect.poll(() => handoffs).toBe(1)
       expect(commands).toEqual([])
     }

@@ -1,8 +1,87 @@
-import { test, expect, _electron } from '@playwright/test'
+import { test, expect, _electron, chromium } from '@playwright/test'
 import { access, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
+
+for (const [scenario, title] of Object.entries({
+  loss: 'WebGL model preview survives context loss',
+  missing: 'CPU model preview works without WebGL',
+  presentation: 'CPU retry displays the same mesh when bitmap presentation fails',
+})) {
+  test(title, async ({ baseURL }) => {
+    const webgl = scenario !== 'missing'
+    const firstFrame = scenario === 'loss' ? 'bitmap' : 'pixels'
+    // Exercise actual shaders on the hosted runner without a physical GPU.
+    const browser = await chromium.launch({ args: webgl ? ['--use-angle=swiftshader'] : [] })
+    try {
+      const page = await browser.newPage({ baseURL, viewport: { width: 1024, height: 600 } })
+      if (!webgl) {
+        // A browser flag may leave WebGL available on worker canvases.
+        await page.route(/\/assets\/[^/]*worker[^/]*\.js$/, async route => {
+          const response = await route.fetch()
+          const body = 'OffscreenCanvas.prototype.getContext = () => null;\n' + await response.text()
+          await route.fulfill({ response, body })
+        })
+      }
+      await page.addInitScript(failPresentation => {
+        const { drawImage, putImageData } = CanvasRenderingContext2D.prototype
+        Object.assign(CanvasRenderingContext2D.prototype, {
+          drawImage(this: CanvasRenderingContext2D, ...args: Parameters<typeof drawImage>) {
+            if (failPresentation && args[0] instanceof ImageBitmap) {
+              this.canvas.dataset.rejected = 'true'
+              throw new DOMException('Cannot present bitmap', 'InvalidStateError')
+            }
+            drawImage.apply(this, args)
+            if (args[0] instanceof ImageBitmap) this.canvas.dataset.frame = 'bitmap'
+          },
+          putImageData(this: CanvasRenderingContext2D, ...args: Parameters<typeof putImageData>) {
+            putImageData.apply(this, args)
+            this.canvas.dataset.frame = 'pixels'
+          },
+        })
+        Object.assign(window, { cncModels: {
+          list: async () => ({ directory: '3dlist', entries: [
+            { name: 'Fixture', revision: '1', modified: 1, models: ['part.stl'] },
+          ] }),
+          read: async () => new TextEncoder().encode(
+            'solid part\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 2 0 0\nvertex 0 2 0\nendloop\nendfacet\nendsolid part\n',
+          ).buffer,
+        } })
+      }, scenario === 'presentation')
+      await page.goto('/')
+      await page.getByRole('button', { name: '模型', exact: true }).click()
+      const card = page.getByRole('button', { name: 'Fixture' })
+      await expect(card.locator('canvas')).toHaveAttribute('data-frame', firstFrame)
+      await card.click()
+      const canvas = page.getByLabel('part.stl 三维预览')
+      await expect(canvas).toHaveAttribute('data-frame', firstFrame)
+      if (scenario === 'presentation') await expect(canvas).toHaveAttribute('data-rejected', 'true')
+      const hasMesh = () => canvas.evaluate(node => {
+        const surface = node as HTMLCanvasElement
+        const pixels = surface.getContext('2d')!.getImageData(0, 0, surface.width, surface.height).data
+        return pixels.some((value, index) => index % 4 === 0 && value > 0)
+      })
+      expect(await hasMesh()).toBe(true)
+      if (scenario === 'loss') {
+        await expect.poll(() => page.workers().length).toBe(1)
+        await page.workers()[0].evaluate(() => {
+          OffscreenCanvas.prototype.transferToImageBitmap = function () {
+            this.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
+            throw new DOMException('Lost context', 'InvalidStateError')
+          }
+        })
+      }
+      const width = await canvas.evaluate(node => (node as HTMLCanvasElement).width)
+      await page.setViewportSize({ width: 900, height: 600 })
+      await expect.poll(() => canvas.evaluate(node => (node as HTMLCanvasElement).width)).not.toBe(width)
+      await expect(canvas).toHaveAttribute('data-frame', 'pixels')
+      expect(await hasMesh()).toBe(true)
+    } finally {
+      await browser.close()
+    }
+  })
+}
 
 test('leaving the gallery releases an unfinished thumbnail worker', async ({ page }) => {
   await page.addInitScript(() => {
