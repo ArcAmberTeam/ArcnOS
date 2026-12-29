@@ -1,14 +1,15 @@
-import { test, expect, _electron } from '@playwright/test'
+import { test, expect, _electron, chromium } from '@playwright/test'
 import { access, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 
 for (const webgl of [true, false]) {
-  test.describe(webgl ? 'WebGL model preview' : 'CPU model preview', () => {
+  test(webgl ? 'WebGL model preview survives context loss' : 'CPU model preview works without WebGL', async ({ baseURL }) => {
     // Exercise actual shaders on the hosted runner without a physical GPU.
-    test.use({ launchOptions: { args: [webgl ? '--use-angle=swiftshader' : '--disable-webgl'] } })
-    test('renders the mesh and keeps it usable without a graphics context', async ({ page }) => {
+    const browser = await chromium.launch({ args: [webgl ? '--use-angle=swiftshader' : '--disable-webgl'] })
+    try {
+      const page = await browser.newPage({ baseURL, viewport: { width: 1024, height: 600 } })
       await page.addInitScript(() => {
         const { drawImage, putImageData } = CanvasRenderingContext2D.prototype
         Object.assign(CanvasRenderingContext2D.prototype, {
@@ -44,21 +45,22 @@ for (const webgl of [true, false]) {
       })
       expect(await hasMesh()).toBe(true)
       if (webgl) {
-        for (const worker of page.workers()) {
-          await worker.evaluate(() => {
-            OffscreenCanvas.prototype.transferToImageBitmap = function () {
-              this.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
-              throw new DOMException('Lost context', 'InvalidStateError')
-            }
-          })
-        }
+        await expect.poll(() => page.workers().length).toBe(1)
+        await page.workers()[0].evaluate(() => {
+          OffscreenCanvas.prototype.transferToImageBitmap = function () {
+            this.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
+            throw new DOMException('Lost context', 'InvalidStateError')
+          }
+        })
       }
       const width = await canvas.evaluate(node => (node as HTMLCanvasElement).width)
       await page.setViewportSize({ width: 900, height: 600 })
       await expect.poll(() => canvas.evaluate(node => (node as HTMLCanvasElement).width)).not.toBe(width)
       await expect(canvas).toHaveAttribute('data-frame', 'pixels')
       expect(await hasMesh()).toBe(true)
-    })
+    } finally {
+      await browser.close()
+    }
   })
 }
 
