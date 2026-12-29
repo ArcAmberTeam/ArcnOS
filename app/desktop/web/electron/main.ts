@@ -13,9 +13,6 @@ const kiosk = process.argv.includes('--kiosk') || process.env.BETTERCNC_KIOSK ==
 const desktopPreview = process.argv.includes('--desktop-preview')
 let handoff = process.env.BETTERCNC_KIOSK_HANDOFF
 delete process.env.BETTERCNC_KIOSK_HANDOFF
-if (process.platform === 'linux' && (kiosk || process.argv.includes('--kiosk-status'))) {
-  app.disableHardwareAcceleration()
-}
 const directory = dirname(fileURLToPath(import.meta.url))
 const page = join(directory, '../../dist/index.html')
 const argument = (name: string) => {

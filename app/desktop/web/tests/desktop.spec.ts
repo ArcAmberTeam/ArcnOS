@@ -5,6 +5,36 @@ import { mkdtemp, chmod, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+test('Linux kiosk and startup windows use the normal Electron acceleration policy', async () => {
+  test.skip(process.platform !== 'linux')
+  // Xvfb may have no usable hardware. Compare against the same runtime's
+  // default instead of requiring a physical GPU on the hosted runner.
+  const acceleration = async (args: string[], kiosk = '0') => {
+    const folder = await mkdtemp(join(tmpdir(), 'cnc-display-'))
+    const desktop = await _electron.launch({
+      args: ['--no-sandbox', '.', '--user-data-dir=' + folder, ...args],
+      env: { ...process.env, BETTERCNC_KIOSK: kiosk },
+    })
+    try {
+      await desktop.firstWindow()
+      await expect.poll(() => desktop.evaluate(({ app }) =>
+        Object.keys(app.getGPUFeatureStatus()).length)).toBeGreaterThan(0)
+      return await desktop.evaluate(({ app }) => ({
+        enabled: app.isHardwareAccelerationEnabled(),
+        disabledByFlag: app.commandLine.hasSwitch('disable-gpu'),
+      }))
+    } finally {
+      await desktop.close()
+      await rm(folder, { recursive: true, force: true })
+    }
+  }
+  const preview = ['--desktop-preview']
+  const normal = await acceleration(preview)
+  expect(normal.disabledByFlag).toBe(false)
+  expect(await acceleration(preview, '1')).toEqual(normal)
+  expect(await acceleration(['--kiosk-status'])).toEqual(normal)
+})
+
 test('sandboxed desktop bridge sends real framed requests and stops on release and blur', async () => {
   const folder = await mkdtemp(join(tmpdir(), 'cnc-desktop-'))
   const socketPath = join(folder, 'control.sock')
@@ -72,7 +102,7 @@ test('sandboxed desktop bridge sends real framed requests and stops on release a
     })
     const page = await desktop.firstWindow()
     if (process.platform === 'linux') {
-      expect(await desktop.evaluate(({ app }) => app.isHardwareAccelerationEnabled())).toBe(false)
+      expect(await desktop.evaluate(({ app }) => app.commandLine.hasSwitch('disable-gpu'))).toBe(false)
       await expect.poll(() => handoffs).toBe(1)
       expect(commands).toEqual([])
     }

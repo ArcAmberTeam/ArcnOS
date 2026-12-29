@@ -2,9 +2,11 @@ import { BufferAttribute, BufferGeometry, Matrix4 } from 'three'
 import { STLLoader } from 'three/addons/loaders/STLLoader.js'
 import { threeMF } from './three-mf'
 import { drawMesh } from './raster'
+import { createMeshRenderer } from './webgl'
 
 const maxTriangles = 700000
 let geometry: BufferGeometry
+let render: ReturnType<typeof createMeshRenderer>
 
 async function load(file: string, data: ArrayBuffer) {
   let mesh: BufferGeometry
@@ -32,7 +34,22 @@ async function load(file: string, data: ArrayBuffer) {
 self.onmessage = async ({ data }) => {
   try {
     if (data.file) geometry = await load(data.file, data.bytes)
-    const image = drawMesh(geometry, new Matrix4().fromArray(data.matrix), data.width, data.height)
+    const matrix = new Matrix4().fromArray(data.matrix)
+    let frame: ImageBitmap | undefined
+    try {
+      if (data.file) render = createMeshRenderer(geometry)
+      frame = render?.(matrix, data.width, data.height)
+      if (frame) {
+        self.postMessage({ image: frame }, { transfer: [frame] })
+        return
+      }
+    } catch {
+      frame?.close()
+    }
+    // Keep the parsed mesh and retry this same frame on the CPU. Never loop
+    // on a failing driver or re-upload the mesh on every pointer movement.
+    render = undefined
+    const image = drawMesh(geometry, matrix, data.width, data.height)
     self.postMessage({ image }, { transfer: [image.data.buffer] })
   } catch (error) {
     self.postMessage({ error: error instanceof Error ? error.message : '模型解析失败' })

@@ -40,15 +40,27 @@ export class ModelViewport {
       this.timeout = window.setTimeout(() => fail('模型解析超时'), 30000)
       this.renderer.onerror = () => fail('无法加载三维预览')
       this.renderer.onmessage = ({ data }) => {
-        if (this.disposed) return
+        const image: ImageData | ImageBitmap = data.image
+        if (this.disposed) {
+          if (image instanceof ImageBitmap) image.close()
+          return
+        }
         clearTimeout(this.timeout)
         if (data.error) return fail(data.error)
-        const image: ImageData = data.image
-        const context = this.canvas.getContext('2d')
-        if (!context) return fail('画布不可用')
-        this.canvas.width = image.width
-        this.canvas.height = image.height
-        context.putImageData(image, 0, 0)
+        try {
+          const context = this.canvas.getContext('2d')
+          if (!context) return fail('画布不可用')
+          if (this.canvas.width !== image.width) this.canvas.width = image.width
+          if (this.canvas.height !== image.height) this.canvas.height = image.height
+          if (image instanceof ImageBitmap) {
+            context.clearRect(0, 0, image.width, image.height)
+            context.drawImage(image, 0, 0)
+          } else context.putImageData(image, 0, 0)
+        } catch {
+          return fail('无法显示模型预览')
+        } finally {
+          if (image instanceof ImageBitmap) image.close()
+        }
         this.busy = false
         this.cancelLoad = undefined
         resolve()

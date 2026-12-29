@@ -4,6 +4,64 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 
+for (const webgl of [true, false]) {
+  test.describe(webgl ? 'WebGL model preview' : 'CPU model preview', () => {
+    // Exercise actual shaders on the hosted runner without a physical GPU.
+    test.use({ launchOptions: { args: [webgl ? '--use-angle=swiftshader' : '--disable-webgl'] } })
+    test('renders the mesh and keeps it usable without a graphics context', async ({ page }) => {
+      await page.addInitScript(() => {
+        const { drawImage, putImageData } = CanvasRenderingContext2D.prototype
+        Object.assign(CanvasRenderingContext2D.prototype, {
+          drawImage(this: CanvasRenderingContext2D, ...args: Parameters<typeof drawImage>) {
+            drawImage.apply(this, args)
+            if (args[0] instanceof ImageBitmap) this.canvas.dataset.frame = 'bitmap'
+          },
+          putImageData(this: CanvasRenderingContext2D, ...args: Parameters<typeof putImageData>) {
+            putImageData.apply(this, args)
+            this.canvas.dataset.frame = 'pixels'
+          },
+        })
+        Object.assign(window, { cncModels: {
+          list: async () => ({ directory: '3dlist', entries: [
+            { name: 'Fixture', revision: '1', modified: 1, models: ['part.stl'] },
+          ] }),
+          read: async () => new TextEncoder().encode(
+            'solid part\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 2 0 0\nvertex 0 2 0\nendloop\nendfacet\nendsolid part\n',
+          ).buffer,
+        } })
+      })
+      await page.goto('/')
+      await page.getByRole('button', { name: '模型', exact: true }).click()
+      const card = page.getByRole('button', { name: 'Fixture' })
+      await expect(card.locator('canvas')).toHaveAttribute('data-frame', webgl ? 'bitmap' : 'pixels')
+      await card.click()
+      const canvas = page.getByLabel('part.stl 三维预览')
+      await expect(canvas).toHaveAttribute('data-frame', webgl ? 'bitmap' : 'pixels')
+      const hasMesh = () => canvas.evaluate(node => {
+        const surface = node as HTMLCanvasElement
+        const pixels = surface.getContext('2d')!.getImageData(0, 0, surface.width, surface.height).data
+        return pixels.some((value, index) => index % 4 === 0 && value > 0)
+      })
+      expect(await hasMesh()).toBe(true)
+      if (webgl) {
+        for (const worker of page.workers()) {
+          await worker.evaluate(() => {
+            OffscreenCanvas.prototype.transferToImageBitmap = function () {
+              this.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
+              throw new DOMException('Lost context', 'InvalidStateError')
+            }
+          })
+        }
+      }
+      const width = await canvas.evaluate(node => (node as HTMLCanvasElement).width)
+      await page.setViewportSize({ width: 900, height: 600 })
+      await expect.poll(() => canvas.evaluate(node => (node as HTMLCanvasElement).width)).not.toBe(width)
+      await expect(canvas).toHaveAttribute('data-frame', 'pixels')
+      expect(await hasMesh()).toBe(true)
+    })
+  })
+}
+
 test('leaving the gallery releases an unfinished thumbnail worker', async ({ page }) => {
   await page.addInitScript(() => {
     const usage = { started: 0, stopped: 0 }
