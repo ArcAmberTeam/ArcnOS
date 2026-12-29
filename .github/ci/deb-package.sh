@@ -37,6 +37,10 @@ packages=(/tmp/packages/*.deb)
 python3 .github/ci/build-rename-bridge.py "${packages[0]}"
 python3 .github/ci/verify-deb-install.py "${packages[0]}" /workspace
 cp /tmp/packages/*.deb /output/
+version=$(dpkg-deb -f "${packages[0]}" Version)
+read -r digest _ < <(sha256sum "${packages[0]}")
+sed -e "s/@VERSION@/$version/" -e "s/@DEB_SHA256@/$digest/" \
+  tools/appliance/packaging/install-kiosk.sh > /output/install-kiosk.sh
 cd /output
 sha256sum ./*.deb | sed 's|  \./|  |' > SHA256SUMS
 printf '%s\n' "$BUILD_SHA" > SOURCE_COMMIT

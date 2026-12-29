@@ -179,7 +179,8 @@ jobs:
             const versionManifest = JSON.parse(Buffer.from(versionFile.content, 'base64').toString('utf8'));
             if (versionManifest.schema_version !== 1 || versionManifest.version !== `${version}-release`) throw new Error('Release version authorization changed');
             const files = fs.readdirSync(root).sort();
-            if (JSON.stringify(files) !== JSON.stringify(['SHA256SUMS', 'SOURCE_COMMIT', name, bridge, 'mesa-release.json', ...archiveNames].sort())) throw new Error('Unexpected artifact files');
+            const installerName = 'install-kiosk.sh';
+            if (JSON.stringify(files) !== JSON.stringify(['SHA256SUMS', 'SOURCE_COMMIT', name, bridge, installerName, 'mesa-release.json', ...archiveNames].sort())) throw new Error('Unexpected artifact files');
             for (const file of files) if (!fs.lstatSync(`${root}/${file}`).isFile()) throw new Error('Artifact must contain only regular files');
             if (fs.readFileSync(`${root}/SOURCE_COMMIT`, 'utf8').trim() !== sha) throw new Error('Artifact commit mismatch');
             const data = fs.readFileSync(`${root}/${name}`);
@@ -197,6 +198,14 @@ jobs:
             const assets = verifyMesaRelease();
             assets.set(name, data);
             assets.set(bridge, bridgeData);
+            // Reproduce the exact installer bytes from the merged template.
+            // The publishing job never executes the installer or the DEB.
+            const {data: template} = await github.rest.repos.getContent({...repo, path: 'tools/appliance/packaging/install-kiosk.sh', ref: sha});
+            const expectedInstaller = Buffer.from(template.content, 'base64').toString('utf8')
+              .replace('@VERSION@', version).replace('@DEB_SHA256@', digest(data));
+            const installer = fs.readFileSync(`${root}/${installerName}`);
+            if (!installer.equals(Buffer.from(expectedInstaller))) throw new Error('Kiosk installer does not match the merged template and DEB');
+            assets.set(installerName, installer);
             const checksums = Array.from(assets, ([file, bytes]) => `${digest(bytes)}  ${file}`).sort();
             assets.set('SHA256SUMS', Buffer.from(checksums.join('\n') + '\n'));
             try {
@@ -209,7 +218,7 @@ jobs:
             try { release = (await github.rest.repos.getReleaseByTag({...repo, tag})).data; }
             catch (error) { if (error.status !== 404) throw error; }
             if (!release) {
-              release = (await github.rest.repos.createRelease({...repo, tag_name: tag, target_commitish: sha, name: `demo ${tag}`, draft: true, prerelease: false, body: `Built and installation-tested by GitHub CI from ${sha}.\n\nMerged PR #${pr.number}. New installations use \`${name}\`. Existing \`betterlinuxcnc-qt\` installations receive the compatibility package on their first update and \`betterlinuxcnc\` on their next update.\n\nThe Mesa FPGA sources and LinuxCNC integration archive are built from this same application revision. The manifest records their hashes. This source-only release contains no installable FPGA firmware.`})).data;
+              release = (await github.rest.repos.createRelease({...repo, tag_name: tag, target_commitish: sha, name: `demo ${tag}`, draft: true, prerelease: false, body: `Built and installation-tested by GitHub CI from ${sha}.\n\nMerged PR #${pr.number}. For the first installation on Debian 13 amd64, download \`${name}\` and \`install-kiosk.sh\` together and verify both with \`SHA256SUMS\`. From a text console or SSH, preview with \`bash install-kiosk.sh --plan\`, then run \`bash install-kiosk.sh\`. Review the complete removal list. Enter \`INSTALL\` once to remove the listed desktop sessions and their newly unused automatic dependencies and enable LightDM auto-login to the local LinuxCNC kiosk on the next boot. Save your work and sign out of graphical sessions first. This command is for new installations only. Existing \`betterlinuxcnc-qt\` installations receive the compatibility package on their first update and \`betterlinuxcnc\` on their next update.\n\nThe Mesa FPGA sources and LinuxCNC integration archive are built from this same application revision. The manifest records their hashes. This source-only release contains no installable FPGA firmware.`})).data;
             }
             if (release.draft && release.target_commitish !== sha) throw new Error('Existing draft targets another commit');
             if (release.assets.some(asset => !assets.has(asset.name))) throw new Error('Unexpected existing release asset');

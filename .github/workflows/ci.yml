@@ -369,6 +369,15 @@ jobs:
             --mount "type=bind,src=$GITHUB_WORKSPACE/release-artifacts,dst=/output" \
             --workdir /workspace debian:13-slim \
             bash .github/ci/deb-package.sh
+      - name: Verify kiosk first installs with and without an existing desktop
+        run: |
+          for scenario in minimal desktop; do
+            docker run --rm --init --platform linux/amd64 \
+              --env GITHUB_ACTIONS=true \
+              --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/workspace,readonly" \
+              --workdir /workspace debian:13-slim \
+              bash .github/ci/verify-kiosk-install.sh "$scenario"
+          done
       - name: Package Mesa sources and manifest from the same Git revision
         run: python3 .github/ci/package-mesa.py release-artifacts
       - uses: actions/upload-artifact@v7
