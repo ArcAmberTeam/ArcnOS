@@ -7,6 +7,8 @@ digest='@DEB_SHA256@'
 name="betterlinuxcnc_${version}_amd64.deb"
 
 die() { printf '安装已停止：%s\n' "$*" >&2; exit 1; }
+#--------#
+# BEGIN: FirstInstallPackage
 case "$#:${1:-}" in
     0:) mode=install ;;
     1:--plan) mode=plan ;;
@@ -45,8 +47,9 @@ unmask_display() {
     fi
 }
 cleanup() {
-    rm -rf -- "$work"
+    cd /
     unmask_display
+    rm -rf -- "$work"
 }
 trap cleanup EXIT
 cd "$work"
@@ -57,7 +60,11 @@ printf '%s  %s\n' "$digest" "$name" | sha256sum --check --status ||
 [[ $(dpkg-deb -f "$name" Package) == betterlinuxcnc &&
    $(dpkg-deb -f "$name" Version) == "$version" &&
    $(dpkg-deb -f "$name" Architecture) == amd64 ]] || die '安装包身份不符。'
+# END: FirstInstallPackage
+#--------#
 
+#--------#
+# BEGIN: DesktopRemovalPlan
 # Match whole Debian package names. An unknown login session must be reviewed,
 # never turned into a package-removal pattern.
 desktop_root() {
@@ -88,6 +95,7 @@ desktop_root() {
 # connectivity, display drivers and machine stack even if marked automatic.
 protected='^(linux-.*|linuxcnc.*|betterlinuxcnc.*|grub.*|shim.*|initramfs-tools.*|firmware-.*|systemd.*|udev|init|dbus.*|sudo|openssh-.*|network-manager|wpasupplicant|iwd|ifupdown|connman|modemmanager|nftables|ufw|firewalld|dhcpcd.*|lightdm|xserver-xorg.*|x11-xserver-utils|xauth|libpam-.*|libgl1-mesa-dri|libglx-mesa0|libegl-mesa0|libgbm1|libdrm2|polkitd|apt|dpkg|bash|coreutils|util-linux|python3|fonts-noto-cjk)$'
 apt=(apt-get --no-install-recommends -o APT::Get::AutomaticRemove=false
+    -o DPkg::Options::=--force-confdef -o DPkg::Options::=--force-confold
     -o APT::Get::Purge=false -o "APT::NeverAutoRemove::=$protected")
 required=("./$name" xserver-xorg lightdm x11-xserver-utils xauth dbus-user-session
     libpam-systemd libgl1-mesa-dri libglx-mesa0 libegl-mesa0 fonts-noto-cjk)
@@ -173,6 +181,15 @@ simulate() {
     awk '/^(Inst|Remv|Purg|Conf) /' "$1" | sort > "$1.actions"
 }
 simulate plan
+awk '$1=="Inst" {
+    sub(/:amd64$/, "", $2)
+    version=($3~/^\[/ ? $4 : $3)
+    if (substr(version,1,1)!="(") exit 1
+    print $2, substr(version,2)
+}' plan | sort -u > installs
+while read -r pkg _; do
+    if desktop_root "${pkg%%:*}"; then die "APT 仍将安装桌面组件 $pkg，请核对。"; fi
+done < installs
 printf '\nBetterLinuxCNC %s  ·  Xorg + LightDM + Electron Kiosk\n' "$version"
 printf '\n将移除的桌面环境与登录管理器（%s）\n' "${#roots[@]}"
 cat desktops
@@ -182,7 +199,11 @@ printf '\n完整的安装、升级、移除和配置清单\n'
 cat plan.actions
 printf '\n将使用 LightDM 作为默认显示管理器。下次开机将以 linuxcnc 账户自动进入本机全屏操作界面。不会自动重启或执行机床动作。\n'
 [[ $mode == install ]] || exit 0
+# END: DesktopRemovalPlan
+#--------#
 
+#--------#
+# BEGIN: InstallationConsent
 # A display manager may stop during package removal. Never invalidate a live
 # user's session (or this installer) under an interactive graphical terminal.
 safe_console() {
@@ -222,6 +243,18 @@ safe_console() {
     for file in /etc/lightdm/lightdm.conf.d/99-betterlinuxcnc-kiosk.conf /etc/X11/default-display-manager; do
         [[ ! -L $file && ( ! -e $file || -f $file ) ]] || die "请先核对 $file"
     done
+    # Administrator settings loaded after our drop-in take precedence. Stop
+    # before removing any package if they already govern this seat's login.
+    for file in /etc/lightdm/lightdm.conf.d/*.conf /etc/lightdm/lightdm.conf; do
+        [[ -f $file ]] || continue
+        if [[ $file != /etc/lightdm/lightdm.conf && ${file##*/} < 99-betterlinuxcnc-kiosk.conf ]]; then
+            continue
+        fi
+        awk '
+            /^[[:space:]]*\[/ {seat=($0~/^[[:space:]]*\[Seat:seat0\]/)}
+            seat && /^[[:space:]]*(autologin-[a-z-]+|user-session|pam-autologin-service|xserver-command)[[:space:]]*=/ {exit 1}
+        ' "$file" || die "请先核对已有的 seat0 登录配置 $file"
+    done
 }
 revalidate() {
     safe_console
@@ -241,7 +274,11 @@ printf '确认执行上述首装和桌面清理？请输入 INSTALL，其他输�
 read -r answer
 [[ $answer == INSTALL ]] || die '已取消。'
 revalidate
+# END: InstallationConsent
+#--------#
 
+#--------#
+# BEGIN: ReviewedAptTransaction
 # APT simulations do not take a lock. Check the real transaction a final time
 # under APT's lock, before it invokes dpkg. Version 3 includes architectures.
 cat > guard <<'GUARD'
@@ -250,6 +287,7 @@ set -euo pipefail
 export LC_ALL=C
 umask 077
 cd -- "${0%/*}"
+: > unpack
 awk '
 NR==1 {if ($0!="VERSION 3") {print "Unsupported APT hook protocol" > "/dev/stderr"; exit 1}; next}
 !actions {if (!NF) actions=1; next}
@@ -259,10 +297,15 @@ $9=="**REMOVE**" {
     next
 }
 $9!="**CONFIGURE**" && $9!~/\.deb$/ {exit 1}
-$9~/\.deb$/ && $1=="betterlinuxcnc" {found=1}
+$9~/\.deb$/ {
+    print $1 (($7=="amd64" || $7=="all") ? "" : ":"$7), $6 >> "unpack"
+    if ($1=="betterlinuxcnc") found=1
+}
 END {if (!found) exit 1}
 ' | sort -u > locked
 diff -u approved locked || { echo 'APT removal plan changed' >&2; exit 1; }
+sort -u -o unpack unpack
+diff -u installs unpack || { echo 'APT installation plan changed' >&2; exit 1; }
 for endpoint in /tmp/linuxcnc.lock /run/user/*/betterlinuxcnc/control.sock; do
     [[ ! -e $endpoint && ! -L $endpoint ]] || exit 1
 done
@@ -296,17 +339,23 @@ umask 022
    -x /usr/bin/betterlinuxcnc-launch &&
    -f /usr/share/xsessions/betterlinuxcnc-kiosk.desktop ]] || die '缺少专用图形会话。'
 id -u linuxcnc > /dev/null
+# END: ReviewedAptTransaction
+#--------#
 
+#--------#
+# BEGIN: LocalKioskLogin
 # Restrict changes to the local display. Never activate the separate SSH,
 # sudo, password, maintenance or machine-configuration policies.
 install -d -m 0755 /etc/lightdm/lightdm.conf.d
 sed 's/^\[Seat:\*\]$/[Seat:seat0]/' \
     /usr/lib/betterlinuxcnc/appliance/packaging/90-betterlinuxcnc.conf > seat
+printf '\nautologin-in-background=false\npam-autologin-service=lightdm-autologin\n' >> seat
 install -m 0644 seat /etc/lightdm/lightdm.conf.d/99-betterlinuxcnc-kiosk.conf
 printf '/usr/sbin/lightdm\n' > manager
 install -m 0644 manager /etc/X11/default-display-manager
 lightdm --show-config > effective 2>&1
 for setting in autologin-user=linuxcnc autologin-user-timeout=0 \
+    autologin-in-background=false pam-autologin-service=lightdm-autologin \
     autologin-session=betterlinuxcnc-kiosk user-session=betterlinuxcnc-kiosk; do
     awk -v key="$setting" '
         /\[Seat:seat0\]/ {seat=1; next}
@@ -320,3 +369,5 @@ systemctl enable --force lightdm.service
 systemctl set-default graphical.target
 [[ $(systemctl get-default) == graphical.target ]] || die '未能设置图形启动。'
 printf '安装完成。下次正常开机将自动登录 LinuxCNC 专用会话。未配置机床时先进入离线设置。\n'
+# END: LocalKioskLogin
+#--------#

@@ -4,8 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 
-for (const webgl of [true, false]) {
-  test(webgl ? 'WebGL model preview survives context loss' : 'CPU model preview works without WebGL', async ({ baseURL }) => {
+for (const [scenario, title] of Object.entries({
+  loss: 'WebGL model preview survives context loss',
+  missing: 'CPU model preview works without WebGL',
+  presentation: 'CPU retry displays the same mesh when bitmap presentation fails',
+})) {
+  test(title, async ({ baseURL }) => {
+    const webgl = scenario !== 'missing'
+    const firstFrame = scenario === 'loss' ? 'bitmap' : 'pixels'
     // Exercise actual shaders on the hosted runner without a physical GPU.
     const browser = await chromium.launch({ args: webgl ? ['--use-angle=swiftshader'] : [] })
     try {
@@ -18,10 +24,14 @@ for (const webgl of [true, false]) {
           await route.fulfill({ response, body })
         })
       }
-      await page.addInitScript(() => {
+      await page.addInitScript(failPresentation => {
         const { drawImage, putImageData } = CanvasRenderingContext2D.prototype
         Object.assign(CanvasRenderingContext2D.prototype, {
           drawImage(this: CanvasRenderingContext2D, ...args: Parameters<typeof drawImage>) {
+            if (failPresentation && args[0] instanceof ImageBitmap) {
+              this.canvas.dataset.rejected = 'true'
+              throw new DOMException('Cannot present bitmap', 'InvalidStateError')
+            }
             drawImage.apply(this, args)
             if (args[0] instanceof ImageBitmap) this.canvas.dataset.frame = 'bitmap'
           },
@@ -38,21 +48,22 @@ for (const webgl of [true, false]) {
             'solid part\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 2 0 0\nvertex 0 2 0\nendloop\nendfacet\nendsolid part\n',
           ).buffer,
         } })
-      })
+      }, scenario === 'presentation')
       await page.goto('/')
       await page.getByRole('button', { name: '模型', exact: true }).click()
       const card = page.getByRole('button', { name: 'Fixture' })
-      await expect(card.locator('canvas')).toHaveAttribute('data-frame', webgl ? 'bitmap' : 'pixels')
+      await expect(card.locator('canvas')).toHaveAttribute('data-frame', firstFrame)
       await card.click()
       const canvas = page.getByLabel('part.stl 三维预览')
-      await expect(canvas).toHaveAttribute('data-frame', webgl ? 'bitmap' : 'pixels')
+      await expect(canvas).toHaveAttribute('data-frame', firstFrame)
+      if (scenario === 'presentation') await expect(canvas).toHaveAttribute('data-rejected', 'true')
       const hasMesh = () => canvas.evaluate(node => {
         const surface = node as HTMLCanvasElement
         const pixels = surface.getContext('2d')!.getImageData(0, 0, surface.width, surface.height).data
         return pixels.some((value, index) => index % 4 === 0 && value > 0)
       })
       expect(await hasMesh()).toBe(true)
-      if (webgl) {
+      if (scenario === 'loss') {
         await expect.poll(() => page.workers().length).toBe(1)
         await page.workers()[0].evaluate(() => {
           OffscreenCanvas.prototype.transferToImageBitmap = function () {

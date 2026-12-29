@@ -86,6 +86,10 @@ CONTROL
   touch /tmp/active-desktop
   refuse '请先保存并注销' interactive INSTALL
   rm /tmp/active-desktop
+  mkdir -p /etc/lightdm/lightdm.conf.d
+  printf '[Seat:seat0]\nautologin-user=operator\n' > /etc/lightdm/lightdm.conf.d/99-local.conf
+  refuse '已有的 seat0 登录配置' interactive INSTALL
+  rm /etc/lightdm/lightdm.conf.d/99-local.conf
   apt-mark hold xfce4-session
   refuse '受保护或锁定' bash "$installer" --plan
   apt-mark unhold xfce4-session
@@ -111,8 +115,11 @@ fi
 awk '/^cat > guard / {copy=1; next} /^GUARD$/ {exit} copy' "$installer" > guard
 chmod 0700 guard
 : > approved
+echo 'betterlinuxcnc 1' > installs
 printf 'VERSION 3\n\nbetterlinuxcnc - - none < 1 amd64 none /tmp/cnc.deb\n' > hook-input
 ./guard < hook-input
+sed 's/< 1 amd64/< 2 amd64/' hook-input > changed-input
+refuse 'APT installation plan changed' ./guard < changed-input
 printf 'ed 1 amd64 none > - - none **REMOVE**\n' >> hook-input
 refuse 'APT removal plan changed' ./guard < hook-input
 
@@ -137,6 +144,13 @@ grep -Fq '[Seat:seat0]' result
 grep -Fq 'autologin-user=linuxcnc' result
 grep -Fq 'autologin-session=betterlinuxcnc-kiosk' result
 grep -Fq 'autologin-user-timeout=0' result
+[[ $(id -u linuxcnc) -ge 1000 ]]
+# Check the actual Debian PAM policy without opening a session or starting X.
+pamtester lightdm-autologin linuxcnc authenticate acct_mgmt </dev/null
+if pamtester lightdm-autologin root authenticate </dev/null > result 2>&1; then
+  echo 'Unexpected root autologin' >&2
+  exit 1
+fi
 sha256sum --check original-policy
 refuse '系统已安装' bash "$installer" --plan
 echo "Verified $scenario first installation, local kiosk login, and protected upgrades"

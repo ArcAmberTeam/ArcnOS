@@ -37,7 +37,8 @@ self.onmessage = async ({ data }) => {
     const matrix = new Matrix4().fromArray(data.matrix)
     let frame: ImageBitmap | undefined
     try {
-      if (data.file) render = createMeshRenderer(geometry)
+      if (data.cpuOnly) render = undefined
+      else if (data.file) render = createMeshRenderer(geometry)
       frame = render?.(matrix, data.width, data.height)
       if (frame) {
         self.postMessage({ image: frame }, { transfer: [frame] })

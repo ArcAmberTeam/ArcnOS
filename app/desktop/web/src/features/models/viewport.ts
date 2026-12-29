@@ -9,6 +9,7 @@ export class ModelViewport {
   private renderer = new Worker(new URL('./model.worker.ts', import.meta.url), { type: 'module' })
   private busy = false
   private dirty = false
+  private cpuOnly = false
   private timeout?: number
   private cancelLoad?: () => void
   private observer?: ResizeObserver
@@ -45,7 +46,6 @@ export class ModelViewport {
           if (image instanceof ImageBitmap) image.close()
           return
         }
-        clearTimeout(this.timeout)
         if (data.error) return fail(data.error)
         try {
           const context = this.canvas.getContext('2d')
@@ -57,10 +57,19 @@ export class ModelViewport {
             context.drawImage(image, 0, 0)
           } else context.putImageData(image, 0, 0)
         } catch {
+          // A driver can produce a bitmap that the compositor cannot import.
+          // The worker still owns the mesh, so retry without parsing it again.
+          if (image instanceof ImageBitmap && !this.cpuOnly) {
+            this.cpuOnly = true
+            this.busy = false
+            this.draw()
+            return
+          }
           return fail('无法显示模型预览')
         } finally {
           if (image instanceof ImageBitmap) image.close()
         }
+        clearTimeout(this.timeout)
         this.busy = false
         this.cancelLoad = undefined
         resolve()
@@ -88,7 +97,7 @@ export class ModelViewport {
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
     const matrix = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).toArray()
-    this.renderer.postMessage({ ...input, width, height, matrix }, input ? [input.bytes] : [])
+    this.renderer.postMessage({ ...input, width, height, matrix, cpuOnly: this.cpuOnly }, input ? [input.bytes] : [])
   }
 
   dispose() {
