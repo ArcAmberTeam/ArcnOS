@@ -7,9 +7,17 @@ import { strToU8, zipSync } from 'fflate'
 for (const webgl of [true, false]) {
   test(webgl ? 'WebGL model preview survives context loss' : 'CPU model preview works without WebGL', async ({ baseURL }) => {
     // Exercise actual shaders on the hosted runner without a physical GPU.
-    const browser = await chromium.launch({ args: [webgl ? '--use-angle=swiftshader' : '--disable-webgl'] })
+    const browser = await chromium.launch({ args: webgl ? ['--use-angle=swiftshader'] : [] })
     try {
       const page = await browser.newPage({ baseURL, viewport: { width: 1024, height: 600 } })
+      if (!webgl) {
+        // A browser flag may leave WebGL available on worker canvases.
+        await page.route(/\/assets\/[^/]*worker[^/]*\.js$/, async route => {
+          const response = await route.fetch()
+          const body = 'OffscreenCanvas.prototype.getContext = () => null;\n' + await response.text()
+          await route.fulfill({ response, body })
+        })
+      }
       await page.addInitScript(() => {
         const { drawImage, putImageData } = CanvasRenderingContext2D.prototype
         Object.assign(CanvasRenderingContext2D.prototype, {

@@ -7,32 +7,25 @@ import { join } from 'node:path'
 
 test('Linux kiosk and startup windows use the normal Electron acceleration policy', async () => {
   test.skip(process.platform !== 'linux')
-  // Xvfb may have no usable hardware. Compare against the same runtime's
-  // default instead of requiring a physical GPU on the hosted runner.
   const acceleration = async (args: string[], kiosk = '0') => {
     const folder = await mkdtemp(join(tmpdir(), 'cnc-display-'))
     const desktop = await _electron.launch({
-      args: ['--no-sandbox', '.', '--user-data-dir=' + folder, ...args],
+      args: ['--no-sandbox', 'tests/acceleration.mjs', '--user-data-dir=' + folder, ...args],
       env: { ...process.env, BETTERCNC_KIOSK: kiosk },
     })
     try {
       await desktop.firstWindow()
-      await expect.poll(() => desktop.evaluate(({ app }) =>
-        Object.keys(app.getGPUFeatureStatus()).length)).toBeGreaterThan(0)
-      return await desktop.evaluate(({ app }) => ({
-        enabled: app.isHardwareAccelerationEnabled(),
+      expect(await desktop.evaluate(({ app }) => ({
+        disabledByApp: app.commandLine.hasSwitch('test-acceleration-disabled'),
         disabledByFlag: app.commandLine.hasSwitch('disable-gpu'),
-      }))
+      }))).toEqual({ disabledByApp: false, disabledByFlag: false })
     } finally {
       await desktop.close()
       await rm(folder, { recursive: true, force: true })
     }
   }
-  const preview = ['--desktop-preview']
-  const normal = await acceleration(preview)
-  expect(normal.disabledByFlag).toBe(false)
-  expect(await acceleration(preview, '1')).toEqual(normal)
-  expect(await acceleration(['--kiosk-status'])).toEqual(normal)
+  await acceleration(['--desktop-preview'], '1')
+  await acceleration(['--kiosk-status'])
 })
 
 test('sandboxed desktop bridge sends real framed requests and stops on release and blur', async () => {
